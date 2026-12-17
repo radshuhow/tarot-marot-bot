@@ -1,0 +1,8 @@
+.venv/
+.local/
+.env
+node_modules/
+dist/
+__pycache__/
+.pytest_cache/
+*.zip

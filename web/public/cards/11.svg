@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 320">
+<title>Справедливость</title>
+<defs><radialGradient id="g"><stop stop-color="#6438a5"/><stop offset="1" stop-color="#130e2a"/></radialGradient></defs>
+<rect width="220" height="320" rx="14" fill="url(#g)"/>
+<g fill="none" stroke="#d4af37"><rect x="7" y="7" width="206" height="306" rx="10"/>
+<path d="M15 72Q110 -38 205 72M15 248Q110 358 205 248"/>
+<g transform="translate(110 160)"><path transform="rotate(0.000)" d="M0 -61L6 -75L0 -94L-6 -75Z"/><path transform="rotate(21.176)" d="M0 -61L6 -75L0 -94L-6 -75Z"/><path transform="rotate(42.353)" d="M0 -61L6 -75L0 -94L-6 -75Z"/><path transform="rotate(63.529)" d="M0 -61L6 -75L0 -94L-6 -75Z"/><path transform="rotate(84.706)" d="M0 -61L6 -75L0 -94L-6 -75Z"/><path transform="rotate(105.882)" d="M0 -61L6 -75L0 -94L-6 -75Z"/><path transform="rotate(127.059)" d="M0 -61L6 -75L0 -94L-6 -75Z"/><path transform="rotate(148.235)" d="M0 -61L6 -75L0 -94L-6 -75Z"/><path transform="rotate(169.412)" d="M0 -61L6 -75L0 -94L-6 -75Z"/><path transform="rotate(190.588)" d="M0 -61L6 -75L0 -94L-6 -75Z"/><path transform="rotate(211.765)" d="M0 -61L6 -75L0 -94L-6 -75Z"/><path transform="rotate(232.941)" d="M0 -61L6 -75L0 -94L-6 -75Z"/><path transform="rotate(254.118)" d="M0 -61L6 -75L0 -94L-6 -75Z"/><path transform="rotate(275.294)" d="M0 -61L6 -75L0 -94L-6 -75Z"/><path transform="rotate(296.471)" d="M0 -61L6 -75L0 -94L-6 -75Z"/><path transform="rotate(317.647)" d="M0 -61L6 -75L0 -94L-6 -75Z"/><path transform="rotate(338.824)" d="M0 -61L6 -75L0 -94L-6 -75Z"/><circle r="56"/><circle r="49"/><circle r="98"/></g></g>
+<g fill="#f5e6be" text-anchor="middle" font-family="serif"><text x="110" y="47" font-size="20">11</text>
+<text x="110" y="182" font-size="66">⚖</text><text x="110" y="292" font-size="15">Справедливость</text></g></svg>

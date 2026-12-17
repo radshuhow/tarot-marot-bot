@@ -1,0 +1,15 @@
+fastapi
+uvicorn
+aiogram
+sqlalchemy[asyncio]
+asyncpg
+alembic
+pydantic-settings
+httpx
+redis
+arq
+pytest
+pytest-asyncio
+pgserver
+redislite
+ephem
