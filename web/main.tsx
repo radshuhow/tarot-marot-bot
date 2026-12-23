@@ -275,7 +275,7 @@ function Shell({
       open(m.daily[spread]);
       return;
     }
-    if (gpt && !m.ai) {
+    if (gpt && !m.ai && !m.free_summary && !m.gpt_credit_price) {
       plans({ spread, question: q, gpt });
       return;
     }
@@ -310,7 +310,8 @@ function Shell({
         question: draft.question,
         spread: draft.spread,
         picks: draft.picks,
-        consent: draft.gpt && draft.consent,
+        consent: draft.consent,
+        free_summary: m.plan === "FREE" && draft.consent,
       });
       if (draft.gpt) {
         write("");
@@ -319,6 +320,8 @@ function Shell({
       haptic();
       update(undefined);
       show(reading);
+      if (m.plan === "FREE" && draft.consent && !reading.summary)
+        notify("Медиум недоступен. Сохранили обычный расклад.");
       route((prev) => [...prev.slice(0, -1), "Результат"]);
     });
   }
@@ -336,12 +339,23 @@ function Shell({
       return;
     }
     run(async () => {
-      const url = await api<string>("invoice/" + plan, "POST", {
-        current_plan: m.plan,
-        stars: m.stars[plan],
-        limit: m.plans[plan].limit,
-        gpt_limit: m.gpt.ready ? m.plans[plan].gpt_limit : 0,
-      });
+      const url = await api<string>(
+        "invoice/" + (plan === "GPT_CREDIT" ? "GPT_CREDIT" : plan),
+        "POST",
+        plan === "GPT_CREDIT"
+          ? {
+              current_plan: m.plan,
+              stars: m.gpt_credit_price,
+              limit: 1,
+              gpt_limit: 1,
+            }
+          : {
+              current_plan: m.plan,
+              stars: m.stars[plan],
+              limit: m.plans[plan].limit,
+              gpt_limit: m.gpt.ready ? m.plans[plan].gpt_limit : 0,
+            },
+      );
       tg.openInvoice(url, async (status) => {
         if (status === "paid") {
           notify("Оплата получена. Проверяем активацию…");

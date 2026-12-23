@@ -28,6 +28,12 @@ const starters: Record<string, string> = {
 };
 
 function status(m: Account) {
+  if (m.gpt_credit_price)
+    return `Дополнительный вопрос — ${m.gpt_credit_price} ★ (~49 ₽). Счёт открывается только по кнопке «Оплатить».`;
+  if (m.plan === "FREE" && m.plans.FREE.unlimited_readings)
+    return m.gpt.ready
+      ? "Медиум ещё готовит предыдущий ответ."
+      : "Медиум временно недоступен.";
   if (m.test) return "В демо личные ответы отключены.";
   if (!m.unlimited)
     return "Свои вопросы Медиуму доступны только на тарифе Unlimited.";
@@ -43,18 +49,23 @@ function status(m: Account) {
 }
 
 export function GptLink({ m, open }: { m: Account; open: () => void }) {
-  if (!m.unlimited) return null;
+  const trial = m.plan === "FREE" && m.plans.FREE.unlimited_readings;
+  if (!m.unlimited && !trial) return null;
   return (
     <button className="practice gpt-link" onClick={open}>
       <span className="emblem">
         <WandSparkles />
       </span>
       <span>
-        <strong>{gptTitle}</strong>
+        <strong>Свой вопрос</strong>
         <small>
-          {m.gpt.paid
-            ? `Свой вопрос · осталось ${m.gpt.left}`
-            : "Свой вопрос, разбор и первый шаг"}
+          {trial
+            ? m.free_summary
+              ? "Три карты · безлимит на время тестов"
+              : status(m)
+            : m.gpt.paid
+              ? `Свой вопрос · осталось ${m.gpt.left}`
+              : "Свой вопрос, разбор и первый шаг"}
         </small>
       </span>
       <ChevronRight />
@@ -137,12 +148,12 @@ export function GptStart({
           {[1, 9, 17].map((id) => (
             <img
               key={id}
-              src={m.ai ? "/back.svg" : `/cards/${id}.svg`}
+              src={m.ai || m.free_summary ? "/back.svg" : `/cards/${id}.svg`}
               alt=""
             />
           ))}
         </div>
-        {m.ai ? (
+        {m.ai || m.free_summary || m.gpt_credit_price ? (
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -183,7 +194,19 @@ export function GptStart({
             </button>
             <small className="note">
               Отправка только после выбора карт и подтверждения.
+              {m.gpt_credit_price
+                ? ` Каждый запрос — ${m.gpt_credit_price} ★.`
+                : ""}
             </small>
+            {m.gpt_credit_price ? (
+              <button
+                type="button"
+                className="secondary full"
+                onClick={() => choose(question)}
+              >
+                Оплатить {m.gpt_credit_price} ★ (~49 ₽) и получить ответ
+              </button>
+            ) : null}
           </form>
         ) : (
           <>

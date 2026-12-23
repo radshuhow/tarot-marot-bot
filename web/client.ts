@@ -31,6 +31,7 @@ export interface Reading {
   sections?: Section[];
   guide?: Guide;
   insights?: { mode: InsightMode; followup: string; sections: Section[] }[];
+  summary?: Section[];
   source?: "book" | "ai" | "local";
   note?: string;
 }
@@ -75,6 +76,8 @@ export interface Account {
   uid: number;
   admin: boolean;
   ai: boolean;
+  gpt_credit_price: number;
+  free_summary: boolean;
   gpt: {
     paid: boolean;
     ready: boolean;

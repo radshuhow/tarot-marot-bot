@@ -196,6 +196,8 @@ async def me(request: Request, uid: TelegramID, x_timezone: str = Header("")):
             },
             plan_days=PLAN_DAYS,
             gpt=access,
+            gpt_credit_price=settings.free_gpt_credit_stars if settings.free_unlimited_readings else 0,
+            free_summary=access["ready"] and await gpt.free_available(db, u),
             ai=bool(
                 access["ready"]
                 and access["paid"]
@@ -283,6 +285,7 @@ async def profile(p: Profile, uid: TelegramID):
 
 
 class Draw(BaseModel):
+    free_summary: StrictBool = False
     key: UUID
     spread: str = Field(max_length=64)
     question: str = Field(default="", max_length=500)
@@ -348,7 +351,16 @@ async def draw(d: Draw, uid: TelegramID):
         custom = bool(question) and not any(
             question in qs for qs in cat["questions"].values()
         )
-        if custom and u.plan != "UNLIMITED":
+        if (
+            custom
+            and u.plan != "UNLIMITED"
+            and not (
+                u.plan == "FREE"
+                and settings.free_unlimited_readings
+                and d.free_summary
+                and d.consent
+            )
+        ):
             raise HTTPException(
                 403, "Свой вопрос Медиуму доступен на тарифе Unlimited."
             )
@@ -356,7 +368,14 @@ async def draw(d: Draw, uid: TelegramID):
             raise HTTPException(422, "Выберите вопрос для расклада.")
         billing_period = period(u, today)
         fund = "unlimited" if unlimited_readings(u.plan) else "daily"
-        with_gpt = bool(
+        trial = (
+            d.free_summary
+            and d.consent
+            and u.plan == "FREE"
+            and d.spread == "Три карты"
+            and bool(question)
+        )
+        with_gpt = not trial and bool(
             question and question not in QUESTIONS and (custom or d.consent)
         )
         if not daily and not with_gpt and fund != "unlimited":
@@ -404,12 +423,28 @@ async def draw(d: Draw, uid: TelegramID):
             db.add(event)
             if not from_book(result):
                 offline(result)
-            return await complete(db, u, event, result, fund, billing_period)
-        for card in cards:
-            card["reversed"] = bool(secrets.randbits(1))
-        ticket = await gpt.reserve(db, u, result, d.consent, key=key)
+            local_result = await complete(db, u, event, result, fund, billing_period)
+            if not trial:
+                return local_result
+            try:
+                ticket = await gpt.reserve(
+                    db, u, result, d.consent, rid=event.id, free=True
+                )
+            except HTTPException:
+                if custom:
+                    raise
+                return local_result
+        else:
+            for card in cards:
+                card["reversed"] = bool(secrets.randbits(1))
+            ticket = await gpt.reserve(db, u, result, d.consent, key=key)
 
-    return reading(await gpt.run(ticket))
+    try:
+        return reading(await gpt.run(ticket))
+    except HTTPException:
+        if trial:
+            return local_result
+        raise
 
 
 class Insight(BaseModel):
@@ -665,8 +700,8 @@ async def invoice(plan: str, uid: TelegramID, quote: Quote | None = None):
     from bot import make_invoice
 
     if (
-        plan not in settings.stars
-        or plan not in PLAN_DAYS
+        (plan not in settings.stars and plan != "GPT_CREDIT")
+        or (plan != "GPT_CREDIT" and plan not in PLAN_DAYS)
         or settings.mode == "test"
         or local
     ):

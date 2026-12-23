@@ -309,15 +309,23 @@ async def make_invoice(uid, plan, shown=None):
     payload = f"invoice:{uuid4()}"
     async with Session.begin() as db:
         user = await account(db, uid)
-        quote = await current_offer(db, user, plan)
-        if not quote or (shown is not None and quote != shown):
-            raise HTTPException(
-                409,
-                "Условия изменились или тариф недоступен. Обновите тарифы перед оплатой.",
-            )
-        cost = quote["stars"]
+        if plan == "GPT_CREDIT":
+            cost = settings.free_gpt_credit_stars
+            quote = {"current_plan": user.plan, "stars": cost, "limit": 1, "gpt_limit": 1}
+            if shown is not None and shown != quote:
+                raise HTTPException(409, "Условия изменились. Обновите страницу.")
+        else:
+            quote = await current_offer(db, user, plan)
+            if not quote or (shown is not None and quote != shown):
+                raise HTTPException(
+                    409,
+                    "Условия изменились или тариф недоступен. Обновите тарифы перед оплатой.",
+                )
+            cost = quote["stars"]
         terms = plan_terms(plan, quote)
-        if plan == user.plan:
+        if plan == "GPT_CREDIT":
+            terms = "Один ответ Медиума на один вопрос. При ошибке запрос не расходуется."
+        elif plan == user.plan:
             terms += " Продление не обновляет лимит сегодня."
         elif user.plan != "FREE":
             terms += f" Заменит {user.plan} без переноса оставшегося срока."
@@ -337,8 +345,8 @@ async def make_invoice(uid, plan, shown=None):
     try:
         async with Bot(settings.bot_token) as bot:
             return await bot.create_invoice_link(
-                title=plan,
-                description=f"30 дней, без автопродления. {terms}",
+                title="GPT_CREDIT" if plan == "GPT_CREDIT" else plan,
+                description=(f"Один ответ Медиума. {terms}" if plan == "GPT_CREDIT" else f"30 дней, без автопродления. {terms}"),
                 payload=payload,
                 currency="XTR",
                 prices=[LabeledPrice(label=plan, amount=cost)],
@@ -386,6 +394,18 @@ async def checkout(q):
     async with Session.begin() as db:
         user = await account(db, q.from_user.id)
         invoice = await invoice_for(db, q.from_user.id, q)
+        if invoice and invoice.data.get("plan") == "GPT_CREDIT":
+            ok = bool(
+                invoice.data.get("checkout", q.id) == q.id
+                and invoice.data.get("until", 0) > time.time()
+                and invoice.data.get("stars") == q.total_amount
+                and invoice.data.get("charged") is None
+                and q.currency == "XTR"
+            )
+            if ok:
+                invoice.data = {**invoice.data, "checkout": q.id, "checkout_until": time.time() + 90}
+            await q.answer(ok=ok, error_message=None if ok else "Обновите счёт")
+            return
         ok = bool(
             invoice
             and invoice.data["plan"] in PLAN_DAYS
@@ -438,6 +458,19 @@ async def paid(m):
         # Delayed confirmations must use the checkout price, not a new price list.
         if (
             invoice
+            and invoice.data.get("plan") == "GPT_CREDIT"
+            and invoice.data.get("checkout")
+        ):
+            # One-off credit payment; quota usage is settled by the GPT worker.
+            plan = "GPT_CREDIT"
+            credit = Event(uid=uid, kind="payment_credit", key=key, data={
+                "stars": p.total_amount, "invoice": p.invoice_payload, "used": False,
+            })
+            db.add(credit)
+            await db.flush()
+            invoice.data = {**invoice.data, "charged": key}
+        elif (
+            invoice
             and invoice.data.get("checkout")
             and invoice.data.get("plan") in PLAN_DAYS
         ):
@@ -459,8 +492,11 @@ async def paid(m):
                 )
             )
         else:
-            await activate(db, u, plan, key, p)
-    if plan:
+            if plan != "GPT_CREDIT":
+                await activate(db, u, plan, key, p)
+    if plan == "GPT_CREDIT":
+        await m.answer("Оплата принята. Вы можете задать свой вопрос и выбрать три карты.")
+    elif plan:
         await m.answer("Активирован " + plan)
     else:
         await m.answer(

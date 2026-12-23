@@ -81,9 +81,13 @@
   align-items: flex-start;
   margin: 18px 0 0;
 }
-.oracle-answer {
+.oracle-answer:not(.panel) {
   padding: 13px 0;
   border-top: 1px solid var(--line);
+}
+.panel.oracle-answer {
+  padding: clamp(16px, 5vw, 24px);
+  overflow-wrap: anywhere;
 }
 .oracle-answer strong {
   margin-top: 16px;

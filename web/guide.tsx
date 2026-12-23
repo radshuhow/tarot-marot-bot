@@ -187,7 +187,7 @@ export function CardAnswer({ r }: { r: Reading }) {
             <details key={i} open>
               <summary>
                 <span>
-                  <small>{title}</small>
+                  <small>{r.cards[i]?.name || title}</small>
                   <strong>{r.cards[i]?.theme || "Посмотреть значение"}</strong>
                 </span>
                 <ChevronDown />

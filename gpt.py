@@ -111,6 +111,33 @@ async def ready(db):
     return bool(budget and available(meter(budget.data, utc_day())))
 
 
+async def free_available(db, user):
+    if user.plan != "FREE" or not settings.free_unlimited_readings:
+        return False
+    # A paid credit unlocks one extra question; the shared budget still applies.
+    credit = await db.scalar(
+        select(Event.id)
+        .filter_by(uid=user.id)
+        .where(
+            Event.kind == "payment_credit",
+            Event.data["used"].as_boolean().is_(False),
+        )
+        .limit(1)
+    )
+    if credit:
+        return True
+    return not await db.scalar(
+        select(Event.id)
+        .filter_by(uid=user.id)
+        .where(
+            Event.kind == "pending",
+            Event.data["fund"].as_string() == "gpt",
+            Event.data["until"].as_float() > time.time(),
+        )
+        .limit(1)
+    )
+
+
 async def status(db, user):
     return {
         **await allowance(db, user, today_for(user)),
@@ -128,20 +155,42 @@ class Ticket:
 
 
 async def reserve(
-    db, user, reading, consent, *, key=None, rid=None, mode="spread", followup=""
+    db,
+    user,
+    reading,
+    consent,
+    *,
+    key=None,
+    rid=None,
+    mode="spread",
+    followup="",
+    free=False,
 ):
     """Caller holds the account row. The global lock is released before network I/O."""
     if not consent:
         raise HTTPException(422, "Подтвердите отправку вопроса Медиуму.")
     today = today_for(user)
     quota = await allowance(db, user, today)
-    if not quota["paid"]:
+    if free:
+        if (
+            mode != "spread"
+            or not rid
+            or reading["spread"] != "Три карты"
+            or not await free_available(db, user)
+        ):
+            raise HTTPException(403, "Бесплатный разбор сегодня недоступен.")
+        original = await db.get(Event, rid)
+        if original.kind != "reading" or original.uid != user.id:
+            raise HTTPException(403, "Расклад не найден.")
+        if not await free_available(db, user):
+            raise HTTPException(402, "Оплатите один ответ Медиума.")
+    elif not quota["paid"]:
         raise HTTPException(
             403, "Для разговора с Медиумом нужна подтверждённая оплата Unlimited."
         )
     if quota["busy"]:
         raise HTTPException(409, "Медиум ещё готовит предыдущий ответ.")
-    if not quota["left"]:
+    if not free and not quota["left"]:
         raise HTTPException(
             402,
             "Ответы Медиума на сегодня закончились. Обычные расклады доступны без ограничений.",
@@ -152,7 +201,23 @@ async def reserve(
             "Лимит попыток исчерпан. Помощь доступна в профиле в разделе «Поддержка».",
         )
     try:
-        content = gateway.prepare(user.profile, reading, mode, followup)
+        content = gateway.prepare(
+            {} if free else user.profile,
+            {**reading, "facts": {}} if free else reading,
+            mode,
+            followup,
+        )
+        if free:
+            used = await db.scalar(
+                select(Event.id)
+                .filter_by(uid=user.id, kind="payment_credit")
+                .where(Event.data["used"].as_boolean().is_(False))
+                .limit(1)
+            )
+            if used:
+                event = await db.get(Event, used)
+                event.data = {**event.data, "used": True}
+                await db.flush()
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     budget = await db.get(
@@ -174,7 +239,7 @@ async def reserve(
         kind="pending",
         data=dict(
             fund="gpt",
-            period=period(user, today),
+            period="free:" + str(today) if free else period(user, today),
             plan=user.plan,
             mode=mode,
             rid=rid,
@@ -227,7 +292,7 @@ async def save_answer(db, user, hold, meta, ticket, answer):
         ("Как это связано", answer.why),
         ("Три шага" if meta["mode"] == "steps" else "Что попробовать", answer.action),
     ]
-    if meta["mode"] == "spread":
+    if meta["mode"] == "spread" and meta["rid"] is None:
         result = dict(ticket.reading)
         finish(result, "ai", sections)
         hold.kind, hold.data = "reading", result
@@ -239,10 +304,16 @@ async def save_answer(db, user, hold, meta, ticket, answer):
         followup=ticket.followup,
         sections=[dict(title=t, text=s) for t, s in sections],
     )
-    original.data = {
-        **original.data,
-        "insights": [*original.data.get("insights", []), extra],
-    }
+    if meta["mode"] == "spread":
+        original.data = {
+            **original.data,
+            "summary": [dict(title=t, text=s) for t, s in sections],
+        }
+    else:
+        original.data = {
+            **original.data,
+            "insights": [*original.data.get("insights", []), extra],
+        }
     favorite = await db.scalar(
         select(Event).filter_by(uid=user.id, key=f"favorite:{original.id}")
     )
@@ -265,7 +336,7 @@ async def run(ticket):
         if hold.kind != "pending" or hold.data["until"] <= time.time():
             raise HTTPException(409, "Время ожидания истекло. Запрос не списан.")
         meta = dict(hold.data)
-        if response.answer and meta["mode"] == "spread":
+        if response.answer and meta["mode"] == "spread" and meta["rid"] is None:
             # Referral rewards can lock a second account; do this before the meter.
             await reward(db, user, "activation")
         budget = await db.get(Item, "gpt_budget", with_for_update=True)

@@ -74,7 +74,7 @@ async def app(monkeypatch):
 
 async def checkout(uid, plan="UNLIMITED"):
     payload = f"invoice:{uuid4()}"
-    cost = settings.stars[plan]
+    cost = settings.stars.get(plan, settings.free_gpt_credit_stars)
     user = SimpleNamespace(id=uid)
     async with Session.begin() as db:
         await api.account(db, uid)
@@ -183,6 +183,40 @@ async def test_temporary_free_readings_preserve_quota_and_paid_boundaries(
         debits = await db.scalars(select(Event.id).filter_by(uid=uid, kind="debit"))
         assert len(debits.all()) == 3
     provider.assert_not_awaited()
+
+
+async def test_free_open_question(app, monkeypatch):
+    c, uid, provider = app
+    monkeypatch.setattr(settings, "free_unlimited_readings", True)
+    req = spread(free_summary=True)
+    result = (await c.post("/api/read", json=req)).json()
+    assert result["summary"] and result["question"] == req["question"]
+    assert len(result["cards"]) == 3
+    assert (await c.post("/api/read", json=spread(free_summary=True))).json()["summary"]
+    assert provider.await_count == 2
+    credit = await checkout(uid, "GPT_CREDIT")
+    await bot.paid(credit)
+    async with Session() as db:
+        assert await db.scalar(select(Event).filter_by(kind="payment_credit"))
+
+
+async def test_trial_summary(app, monkeypatch):
+    c, uid, provider = app
+    monkeypatch.setattr(settings, "free_unlimited_readings", True)
+    assert (await c.get("/api/me")).json()["free_summary"]
+    req = spread(question=next(iter(QUESTIONS)), free_summary=True)
+    assert (
+        await c.post("/api/read", json=spread(free_summary=True, consent=False))
+    ).status_code == 403
+    result = (await c.post("/api/read", json=req)).json()
+    assert result["summary"] and result["source"] == "book"
+    assert (await c.post("/api/read", json=req)).json() == result
+    assert (await c.get("/api/me")).json()["free_summary"]
+    assert (
+        "summary"
+        in (await c.post("/api/read", json={**req, "key": str(uuid4())})).json()
+    )
+    assert provider.await_count == 2
 
 
 async def test_free_daily_and_bonus_never_call_openai(app, monkeypatch):

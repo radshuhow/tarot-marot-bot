@@ -266,6 +266,7 @@ export function Deck({
   const n = positions.length;
   const daily = spread === dailyCard || spread === horoscope;
   const ai = draft.gpt;
+  const trial = m.free_summary && !ai && n === 3 && picks.length === 3;
   const [round, shuffle] = useState(0);
   const deck = useRef<HTMLDivElement>(null);
   function change(changes: Pick<Draft, "picks">) {
@@ -292,12 +293,8 @@ export function Deck({
       {n ? (
         <>
           <div className="progress">
-            <span aria-live="polite">
-              {picks.length === n
-                ? "Карты выбраны"
-                : `Выберите: ${positions[picks.length]}`}
-            </span>
-            <b>
+            <span>{n === 3 ? "Выберите три карты" : "Выберите карту дня"}</span>
+            <b aria-live="polite" aria-atomic="true">
               {picks.length} из {n}
             </b>
           </div>
@@ -362,27 +359,53 @@ export function Deck({
           onChange={(consent) => update({ ...draft, consent })}
         />
       )}
+      {trial && (
+        <p className="note">
+          Нажимая «Получить разбор Медиума», вы разрешаете отправить вопрос и
+          карты в OpenAI.
+        </p>
+      )}
       {(spread !== dailyCard || picks.length > 0) && (
         <button
           className="primary full"
-          onClick={() => submit(draft)}
-          disabled={busy || picks.length !== n || (ai && (!consent || !m.ai))}
+          onClick={() => submit(trial ? { ...draft, consent: true } : draft)}
+          disabled={
+            busy ||
+            picks.length !== n ||
+            (ai &&
+              (!consent || !(m.ai || m.free_summary || m.gpt_credit_price)))
+          }
         >
           <Sparkles />
           {busy
             ? "Готовим ответ…"
-            : ai
-              ? "Получить разбор · 1 ответ Медиума"
-              : n
-                ? "Получить ответ"
-                : "Показать результат"}
+            : trial
+              ? "Получить разбор Медиума"
+              : ai
+                ? m.free_summary || m.gpt_credit_price
+                  ? "Получить разбор Медиума"
+                  : "Получить разбор · 1 ответ Медиума"
+                : n
+                  ? "Получить ответ"
+                  : "Показать результат"}
+        </button>
+      )}
+      {trial && (
+        <button
+          className="secondary full"
+          disabled={busy}
+          onClick={() => submit(draft)}
+        >
+          Только значения карт
         </button>
       )}
       <p className="note">
         {ai
-          ? m.ai
-            ? `Осталось ответов Медиума: ${m.gpt.left}`
-            : "Медиум недоступен. Запрос не списан."
+          ? m.free_summary
+            ? "Без дневного лимита на время тестирования"
+            : m.ai
+              ? `Осталось ответов Медиума: ${m.gpt.left}`
+              : "Медиум недоступен. Запрос не списан."
           : daily
             ? "Бесплатно · один результат на день"
             : m.plans[m.plan]?.unlimited_readings
@@ -406,7 +429,6 @@ export function Interpretation({ r }: { r: Reading }) {
         <div className={`faces ${r.cards.length === 1 ? "single" : ""}`}>
           {r.cards.map((c, i) => (
             <figure key={c.name}>
-              {r.cards.length > 1 && <small>{c.position}</small>}
               <div className="flip" style={{ animationDelay: `${i * 110}ms` }}>
                 <img src="/back.svg" className="reverse" alt="" />
                 <img
@@ -423,6 +445,17 @@ export function Interpretation({ r }: { r: Reading }) {
                 </small>
               )}
             </figure>
+          ))}
+        </div>
+      )}
+      {r.summary && (
+        <div className="panel oracle-answer">
+          <h2>Общий разбор · Медиум</h2>
+          {r.summary.map((s) => (
+            <div key={s.title}>
+              <strong>{s.title}</strong>
+              <p>{s.text}</p>
+            </div>
           ))}
         </div>
       )}

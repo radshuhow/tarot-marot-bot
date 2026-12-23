@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     keitaro_url: str = ""
     brand: str = "Arcana AI"
     free_unlimited_readings: bool = False
+    free_gpt_credit_stars: PositiveInt = 10
     stars: dict[
         Literal["DAY", "BASIC", "PREMIUM", "VIP", "UNLIMITED"], PositiveInt
     ] = {}
