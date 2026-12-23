@@ -13,6 +13,7 @@ import {
 import { Account, Reading, api, copy, dayLabel, timeZone } from "./client";
 import { Portrait } from "./setup";
 import { WeekView, normalize } from "./diary";
+import { Meter, GptStats } from "./gpt";
 
 export type Run = (fn: () => Promise<void>, sync?: boolean) => void;
 export function Journal({
@@ -31,27 +32,30 @@ export function Journal({
   const [query, search] = useState("");
   const favorites = tab === "Избранное";
   const writing = tab === "Заметки";
+  const gpt = tab === "GPT";
+  const archive = gpt ? "gpt" : "notes";
   const saved = useQuery({
     queryKey: ["saved"],
     queryFn: () => api<Reading[]>("saved"),
     enabled: favorites,
     retry: false,
   });
-  const notes = useInfiniteQuery({
-    queryKey: ["notes"],
-    enabled: writing,
+  const pages = useInfiniteQuery({
+    queryKey: [archive],
+    enabled: writing || gpt,
     retry: false,
     initialPageParam: 0,
     queryFn: ({ pageParam }) =>
-      api<Reading[]>("notes" + (pageParam ? `?before=${pageParam}` : "")),
+      api<Reading[]>(archive + (pageParam ? `?before=${pageParam}` : "")),
     getNextPageParam: (page) =>
       page.length === 50 ? page.at(-1)?.reading_id : undefined,
   });
-  const entries = writing
-    ? notes.data?.pages.flat()
-    : favorites
-      ? saved.data
-      : m.history;
+  const entries =
+    writing || gpt
+      ? pages.data?.pages.flat()
+      : favorites
+        ? saved.data
+        : m.history;
   const list = entries?.filter((r) =>
     normalize(
       [
@@ -60,6 +64,7 @@ export function Journal({
         dayLabel(r.day),
         r.spread,
         r.note,
+        ...(r.insights?.map((a) => a.followup) || []),
         ...r.cards.map((c) => c.name),
       ].join(" "),
     ).includes(normalize(query)),
@@ -67,7 +72,7 @@ export function Journal({
   return (
     <>
       <WeekView m={m} learn={learn} />
-      <div className="tabs">
+      <div className="tabs journal-tabs">
         <button
           aria-pressed={tab === "Недавние"}
           onClick={() => {
@@ -97,6 +102,15 @@ export function Journal({
         >
           Заметки
         </button>
+        <button
+          aria-pressed={gpt}
+          onClick={() => {
+            toggle("GPT");
+            search("");
+          }}
+        >
+          GPT
+        </button>
       </div>
       {!!entries?.length && (
         <label className="search">
@@ -110,15 +124,20 @@ export function Journal({
           />
         </label>
       )}
-      {!favorites && !writing && m.plan === "FREE" && (
+      {gpt && (
+        <p className="muted">
+          Сохранённые ответы GPT доступны и после окончания тарифа.
+        </p>
+      )}
+      {!favorites && !writing && !gpt && m.plan === "FREE" && (
         <p className="muted">
           Последние 3 результата · сохраняйте важное в избранном
         </p>
       )}
-      {(favorites && saved.isError) || (writing && notes.isError) ? (
+      {(favorites && saved.isError) || ((writing || gpt) && pages.isError) ? (
         <button
           className="row"
-          onClick={() => (writing ? notes.refetch() : saved.refetch())}
+          onClick={() => (favorites ? saved.refetch() : pages.refetch())}
         >
           Не удалось загрузить. Повторить
         </button>
@@ -128,11 +147,13 @@ export function Journal({
         <p className="empty">
           {query
             ? "Совпадений в загруженных записях нет."
-            : writing
-              ? "После расклада оставьте заметку. Здесь можно будет найти её по тексту."
-              : favorites
-                ? "Нажмите «Сохранить» под результатом, чтобы он появился здесь."
-                : "Здесь будут ваши карты дня, расклады и прогнозы."}
+            : gpt
+              ? "Здесь появятся личные расклады и дополнения GPT."
+              : writing
+                ? "После расклада оставьте заметку. Здесь можно будет найти её по тексту."
+                : favorites
+                  ? "Нажмите «Сохранить» под результатом, чтобы он появился здесь."
+                  : "Здесь будут ваши карты дня, расклады и прогнозы."}
         </p>
       ) : (
         list.map((r) => (
@@ -149,6 +170,7 @@ export function Journal({
             <span>
               <small>
                 {dayLabel(r.day)} · {r.spread}
+                {(r.source === "ai" || !!r.insights?.length) && " · GPT"}
               </small>
               <strong>{r.question || r.cards[0]?.name || r.spread}</strong>
               {r.note && <small className="excerpt">{r.note}</small>}
@@ -160,11 +182,11 @@ export function Journal({
           </button>
         ))
       )}
-      {writing && notes.hasNextPage && (
+      {(writing || gpt) && pages.hasNextPage && (
         <button
           className="secondary full"
-          disabled={notes.isFetchingNextPage}
-          onClick={() => notes.fetchNextPage()}
+          disabled={pages.isFetchingNextPage}
+          onClick={() => pages.fetchNextPage()}
         >
           Загрузить ещё
         </button>
@@ -198,7 +220,7 @@ export function Profile({
         <Star />
         <span>
           <strong>
-            {m.plan} · {m.left} запр.
+            {m.plan} · {m.left} запр.{m.gpt.paid && ` · GPT: ${m.gpt.left}`}
           </strong>
           <small>Тарифы и остаток запросов</small>
         </span>
@@ -357,6 +379,11 @@ export function Profile({
   );
 }
 
+function requestCount(n: number) {
+  const plural = new Intl.PluralRules("ru").select(n);
+  return `${n} ${plural === "one" ? "обычный запрос" : plural === "few" ? "обычных запроса" : "обычных запросов"}`;
+}
+
 export function Plans({
   m,
   invoice,
@@ -377,10 +404,16 @@ export function Plans({
           По тарифу — {m.funds.plan} · Бонусы — {m.funds.bonus} · Куплено —{" "}
           {m.funds.purchased}
         </p>
+        <p className="gold">
+          {m.gpt.paid
+            ? `GPT: ${m.gpt.left} из ${m.gpt.limit}`
+            : "GPT — только после оплаты"}
+        </p>
         <small>
-          Лимит обновляется{" "}
-          {m.plan === "FREE" ? "1-го числа месяца" : "каждый день"} в 00:00 (
-          {m.profile.zone || "UTC"}). Карта дня и гороскоп не расходуют запросы.
+          {m.plan === "DAY"
+            ? "Лимиты действуют 24 часа с оплаты, без обновления в полночь."
+            : `Лимит обновляется ${m.plan === "FREE" ? "1-го числа месяца" : "каждый день"} в 00:00 (${m.profile.zone || "UTC"}).`}{" "}
+          Карта дня и гороскоп бесплатны. Бонусы не добавляют запросов GPT.
         </small>
         {!m.bonus_claimed && (
           <button className="secondary full" onClick={claim}>
@@ -388,43 +421,80 @@ export function Plans({
           </button>
         )}
       </div>
-      {Object.entries(m.plans).map(([k, v]) => (
-        <div
-          key={k}
-          className={"panel plan " + (m.plan === k ? "current" : "")}
-        >
-          <div className="fact">
-            <h2>{k}</h2>
-            {m.plan === k && <span className="tag">Ваш тариф</span>}
-            <strong>{m.stars[k] ? `${m.stars[k]} ★` : `${v.rub} ₽`}</strong>
+      {Object.entries(m.plans)
+        .filter(
+          ([k]) =>
+            k !== "DAY" || m.stars.DAY || m.demo_plans || m.plan === "DAY",
+        )
+        .map(([k, v]) => (
+          <div
+            key={k}
+            className={`panel plan ${m.plan === k ? "current" : ""} ${k === "DAY" ? "day-pass" : ""}`}
+          >
+            <div className="fact">
+              <h2>{k === "DAY" ? "24 часа" : k}</h2>
+              {m.plan === k && <span className="tag">Ваш тариф</span>}
+              <strong>
+                {m.stars[k]
+                  ? `${m.stars[k]} ★`
+                  : k === "FREE"
+                    ? "Бесплатно"
+                    : m.demo_plans
+                      ? `≈ ${v.rub} ₽`
+                      : null}
+              </strong>
+            </div>
+            <p>
+              {requestCount(v.limit)}
+              {v.gpt_limit > 0 && (
+                <span className="gold"> + {v.gpt_limit} GPT</span>
+              )}{" "}
+              {k === "FREE" ? "в месяц" : k === "DAY" ? "на 24 часа" : "в день"}
+            </p>
+            <small>
+              {["VIP", "PREMIUM"].includes(k)
+                ? "Все расклады, совместимость и нумерология"
+                : "Базовые расклады"}
+              {v.gpt_limit > 0 &&
+                (m.test || m.gpt.ready) &&
+                " · Свой вопрос или разбор с GPT"}
+            </small>
+            {v.gpt_limit > 0 && !m.gpt.ready && (
+              <small>
+                {m.test ? "Демо без генерации GPT" : "GPT сейчас недоступен"}
+              </small>
+            )}
+            {m.plan === k && m.expires && (
+              <small>
+                Действует до{" "}
+                {new Date(m.expires).toLocaleString("ru", {
+                  timeZone: m.profile.zone || "UTC",
+                  day: "numeric",
+                  month: "long",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}{" "}
+                ({m.profile.zone || "UTC"})
+              </small>
+            )}
+            {m.demo_plans && m.plan !== k && (
+              <button className="secondary full" onClick={() => invoice(k)}>
+                Попробовать {k} в демо
+              </button>
+            )}
+            {m.stars[k] && (
+              <button className="primary full" onClick={() => invoice(k)}>
+                {m.plan === k ? "Продлить" : "Выбрать"} на{" "}
+                {m.plan_days[k] === 1 ? "24 часа" : `${m.plan_days[k]} дней`} ·{" "}
+                {m.stars[k]} ★
+              </button>
+            )}
           </div>
-          <p>
-            {v.limit} запр. {k === "FREE" ? "в месяц" : "в день"} ·{" "}
-            {["VIP", "PREMIUM"].includes(k)
-              ? "Все расклады, совместимость и нумерология"
-              : "Базовые расклады"}
-            {k === "VIP" && m.ai ? " и свой вопрос AI" : ""}
-          </p>
-          {m.plan === k && m.expires && (
-            <small>Действует до {dayLabel(m.expires)}</small>
-          )}
-          {m.demo_plans && m.plan !== k && (
-            <button className="secondary full" onClick={() => invoice(k)}>
-              Попробовать {k} в демо
-            </button>
-          )}
-          {m.stars[k] && (
-            <button className="primary full" onClick={() => invoice(k)}>
-              {m.plan === k ? "Продлить" : "Выбрать"} на 30 дней · {m.stars[k]}{" "}
-              ★
-            </button>
-          )}
-        </div>
-      ))}
+        ))}
       <p className="muted">
         {Object.keys(m.stars).length
           ? "Без автопродления. При смене тарифа остаток срока не переносится. Помощь: /paysupport в чате с ботом."
-          : "Покупки отключены. Цены указаны для справки за 30 дней."}
+          : "Покупки сейчас недоступны. Цены в рублях указаны для справки."}
       </p>
     </>
   );
@@ -444,6 +514,7 @@ export function Admin({
     queryFn: () =>
       api<{
         users: number;
+        gpt: GptStats;
         events: Record<string, number>;
         requests: {
           id: number;
@@ -457,6 +528,22 @@ export function Admin({
   });
   return (
     <>
+      {stats.data && (
+        <Meter
+          data={stats.data.gpt}
+          change={(paused) =>
+            run(async () => {
+              await api("admin/gpt", "PUT", { paused });
+              await stats.refetch();
+              notify(
+                paused
+                  ? "Новые запросы GPT остановлены"
+                  : "Пауза снята. Лимиты продолжают действовать.",
+              );
+            })
+          }
+        />
+      )}
       {stats.data && (
         <div className="panel">
           <h2>Пользователи · {stats.data.users}</h2>
@@ -507,7 +594,7 @@ export function Admin({
             <p className="muted">
               {key === "questions"
                 ? "При изменении текста вопроса его связь с авторской трактовкой может потеряться."
-                : "limit — запросы, rub — ориентир в рублях. Стоимость в Stars задаётся отдельно."}
+                : "limit — обычные запросы, gpt_limit — GPT (0–100, на Free всегда 0), rub — ориентир в рублях. Для DAY лимиты на все 24 часа. Стоимость в Stars задаётся отдельно."}
             </p>
             <textarea
               name="json"

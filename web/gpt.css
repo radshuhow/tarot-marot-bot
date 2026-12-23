@@ -1,0 +1,176 @@
+.gpt-link {
+  --tone: var(--gold);
+  --shade: #bd804e5c;
+}
+.gpt-link strong,
+.gpt-link .tag {
+  color: var(--gold);
+}
+.gpt-link .tag {
+  background: #f2ba7221;
+  font-size: 13px;
+}
+.inner .gpt-link {
+  border-bottom: none;
+  padding-block: 9px;
+}
+.oracle,
+.oracle-extra,
+.plan.day-pass,
+.gpt-meter {
+  border-color: #d3ad7450;
+  background:
+    radial-gradient(ellipse at top left, #a2674026, transparent 65%),
+    linear-gradient(125deg, #261b39, #171129);
+}
+.oracle {
+  overflow: hidden;
+}
+.oracle h2 {
+  margin: 12px 0 4px;
+}
+.oracle-sky {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: clamp(142px, 22vh, 210px);
+  margin: -24px -24px 16px;
+  background:
+    linear-gradient(transparent 35%, #251932b0),
+    url(/night.svg) center 48% / cover;
+}
+.oracle-sky img {
+  position: absolute;
+  height: 68%;
+  border-radius: 6%;
+  box-shadow: 0 10px 24px #0a021f80;
+}
+.oracle-sky img:first-child {
+  rotate: -15deg;
+  translate: -102% 2%;
+}
+.oracle-sky img:nth-child(2) {
+  z-index: 1;
+  translate: 0 -4%;
+}
+.oracle-sky img:last-child {
+  rotate: 15deg;
+  translate: 102% 2%;
+}
+.oracle .oracle-action {
+  padding-left: 14px;
+  border-left: 2px solid var(--foil);
+  color: var(--gold);
+}
+.starters {
+  margin-top: 12px;
+}
+.starters button {
+  display: flex;
+  text-align: left;
+  font-size: 13px;
+  color: var(--gold);
+  padding: 6px 0;
+}
+.starters svg {
+  width: 16px;
+}
+.gpt-consent {
+  font-size: 13px;
+  font-weight: 500;
+  color: #d1c5e8;
+  align-items: flex-start;
+  margin: 18px 0 0;
+}
+.oracle-answer {
+  padding: 13px 0;
+  border-top: 1px solid var(--line);
+}
+.oracle-answer strong {
+  margin-top: 16px;
+  color: var(--lilac);
+  font-size: 13px;
+}
+.oracle-answer p {
+  margin-top: 4px;
+}
+.oracle-modes {
+  display: flex;
+  gap: 7px;
+  margin-top: 14px;
+}
+.oracle-modes button {
+  flex: 1;
+  min-height: 72px;
+  padding: 9px 2px;
+  font-size: 13px;
+  flex-direction: column;
+  gap: 6px;
+  background: #cdb6ed0b;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.oracle-modes button svg {
+  color: var(--lilac);
+}
+.oracle-modes button[aria-pressed="true"] {
+  color: var(--gold);
+  border-color: #f5cf8a7a;
+  background: #efc48914;
+}
+.oracle-modes button[aria-pressed="true"] svg {
+  color: inherit;
+}
+.oracle-options p,
+.oracle-extra > p {
+  font-size: 14px;
+  line-height: 1.6;
+}
+.gpt-meter progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--foil);
+  margin-bottom: 8px;
+}
+.gpt-meter .fact {
+  font-variant-numeric: tabular-nums;
+}
+.tabs.journal-tabs button:last-child {
+  flex: 0.54;
+}
+@media (max-width: 800px) {
+  .oracle-sky {
+    margin: -16px -16px 16px;
+  }
+  .tabs.journal-tabs button {
+    font-size: 12px;
+    padding: 0 1px;
+  }
+  .tabs.journal-tabs button svg {
+    display: none;
+  }
+}
+@media (max-width: 370px) {
+  .tabs.journal-tabs button {
+    font-size: 11px;
+  }
+  .oracle-modes button {
+    font-size: 12px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .oracle-options,
+  .oracle-answer[open] > div {
+    animation: enter 0.3s ease-out;
+  }
+  .oracle-sky img {
+    animation: deal-gpt 0.6s cubic-bezier(0.19, 0.76, 0.3, 1) both;
+  }
+  @keyframes deal-gpt {
+    from {
+      rotate: 0deg;
+      translate: 0 15%;
+      opacity: 0.2;
+    }
+  }
+}

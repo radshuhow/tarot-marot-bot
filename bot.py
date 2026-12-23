@@ -1,7 +1,7 @@
 import asyncio
 import time
 from datetime import datetime, timedelta, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.enums import ChatType
@@ -13,15 +13,20 @@ from aiogram.types import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     LabeledPrice,
+    LinkPreviewOptions,
     MenuButtonWebApp,
     WebAppInfo,
 )
+from fastapi import HTTPException
 from sqlalchemy import select
 
-from api import account, today_for, zone_locked
-from catalog import ROOT
+import gpt
+from api import Draw, draw, zone_locked
+from billing import account, today_for
+from catalog import PLAN_DAYS, QUESTION_ALIASES, ROOT
 from models import Event, Item, Session, settings
 from personal import FOCUS, StaleStep, advance, begin, portrait, prompt
+from readings import QUESTIONS
 from rewards import reward
 from tracking import enqueue
 
@@ -49,6 +54,7 @@ def home_message(user):
             f"Карта дня и гороскоп — бесплатно. Ваш тариф: {user.plan}. Ежедневный бонус — ещё один запрос.",
             "Карты дают повод для размышления, а не точные предсказания.",
             "",
+            "Свой вопрос — /gpt · Только после оплаты и подтверждения",
             "Анкета — /profile · Выключить напоминания — /stop",
         ]
     )
@@ -60,6 +66,7 @@ def home_message(user):
                 web_button("Задать вопрос", "questions"),
             ],
             [web_button("Мой дневник", "journal"), web_button("Профиль", "profile")],
+            [web_button("Расклад с GPT", "gpt"), web_button("Тарифы", "plans")],
         ]
     )
 
@@ -214,7 +221,17 @@ async def make_invoice(uid, plan):
     cost = settings.stars[plan]
     payload = f"invoice:{uuid4()}"
     async with Session.begin() as db:
-        await account(db, uid)
+        user = await account(db, uid)
+        if plan == "DAY" and not await gpt.day_for_sale(db, user):
+            raise HTTPException(
+                409, "Пропуск на 24 часа сейчас недоступен. Обновите тарифы."
+            )
+        limits = (await db.get(Item, "plans")).data[plan]
+        duration = "24 часа с момента оплаты" if plan == "DAY" else "30 дней"
+        terms = f"Обычные запросы: {limits['limit']}"
+        if limits.get("gpt_limit") and (await gpt.status(db, user))["ready"]:
+            terms += f", GPT: {limits['gpt_limit']}"
+        terms += " за весь срок" if plan == "DAY" else " в день"
         db.add(
             Event(
                 uid=uid,
@@ -229,8 +246,8 @@ async def make_invoice(uid, plan):
         )
     async with Bot(settings.bot_token) as bot:
         return await bot.create_invoice_link(
-            title=plan,
-            description="30 дней без автопродления",
+            title="GPT на 24 часа" if plan == "DAY" else plan,
+            description=f"{duration}, без автопродления. {terms}.",
             payload=payload,
             currency="XTR",
             prices=[LabeledPrice(label=plan, amount=cost)],
@@ -266,15 +283,35 @@ async def invoice_for(db, uid, payment):
 @dp.pre_checkout_query()
 async def checkout(q):
     async with Session.begin() as db:
+        user = await account(db, q.from_user.id)
         invoice = await invoice_for(db, q.from_user.id, q)
         ok = bool(
             invoice
+            and invoice.data["plan"] in PLAN_DAYS
             and invoice.data["until"] > time.time()
             and settings.stars.get(invoice.data["plan"]) == q.total_amount
             and invoice.data.get("checkout", q.id) == q.id
+            and (invoice.data["plan"] != "DAY" or await gpt.day_for_sale(db, user))
         )
         if ok:
-            invoice.data = {**invoice.data, "checkout": q.id}
+            # Serialize overlapping purchases while waiting for Telegram's confirmation.
+            ok = not await db.scalar(
+                select(Event.id)
+                .where(
+                    Event.uid == user.id,
+                    Event.kind == "invoice",
+                    Event.id != invoice.id,
+                    Event.data["charged"].as_string().is_(None),
+                    Event.data["checkout_until"].as_float() > time.time(),
+                )
+                .limit(1)
+            )
+        if ok:
+            invoice.data = {
+                **invoice.data,
+                "checkout": q.id,
+                "checkout_until": time.time() + 90,
+            }
     await q.answer(ok=ok, error_message=None if ok else "Обновите счёт")
 
 
@@ -289,11 +326,17 @@ async def paid(m):
             return
         invoice = await invoice_for(db, uid, p)
         # Delayed confirmations must use the checkout price, not a new price list.
-        if invoice and invoice.data.get("checkout"):
+        if (
+            invoice
+            and invoice.data.get("checkout")
+            and invoice.data.get("plan") in PLAN_DAYS
+        ):
             plan = invoice.data["plan"]
             invoice.data = {**invoice.data, "charged": key}
         else:
             plan = validate(uid, p)  # In-flight payments from the earlier bot.
+        if plan == "DAY" and u.plan != "FREE":
+            plan = None  # Never replace a longer subscription with a late pass.
         if not plan:
             db.add(
                 Event(
@@ -310,7 +353,11 @@ async def paid(m):
         else:
             await activate(db, u, plan, key, p)
     if plan:
-        await m.answer("Активирован " + plan)
+        await m.answer(
+            "GPT на 24 часа активирован. Открыть расклад — /gpt"
+            if plan == "DAY"
+            else "Активирован " + plan
+        )
     else:
         await m.answer(
             "Платёж требует сверки. Не оплачивайте повторно. Напишите /paysupport и описание проблемы."
@@ -320,11 +367,8 @@ async def paid(m):
 async def activate(db, u, plan, key, p):
     now = datetime.now(timezone.utc)
     before = {"plan": u.plan, "expires": u.expires.isoformat() if u.expires else None}
-    u.expires = (
-        max(now, u.expires or now) + timedelta(days=30)
-        if plan == u.plan
-        else now + timedelta(days=30)
-    )
+    start = max(now, u.expires or now) if plan == u.plan else now
+    u.expires = start + timedelta(days=PLAN_DAYS[plan])
     await enqueue(db, u, "sale", key)
     u.plan = plan
     await reward(db, u, "payment")
@@ -336,6 +380,7 @@ async def activate(db, u, plan, key, p):
             data=dict(
                 plan=plan,
                 stars=p.total_amount,
+                currency=p.currency,
                 before=before,
                 expires=u.expires.isoformat(),
                 invoice=p.invoice_payload,
@@ -391,12 +436,121 @@ async def refunded(m):
         )
 
 
+@dp.message(Command("gpt"), F.chat.type == ChatType.PRIVATE)
+async def ask_gpt(m):
+    question = m.text.partition(" ")[2].strip()
+    async with Session.begin() as db:
+        user = await account(db, m.from_user.id)
+        access = await gpt.status(db, user)
+    rows = [[web_button("К раскладам", "questions"), web_button("Тарифы", "plans")]]
+    if not access["ready"]:
+        text = "GPT сейчас недоступен. Карта дня и обычные расклады работают без него."
+    elif user.plan != "FREE" and not access["paid"]:
+        text = "Платёж не подтверждён. Не платите повторно, напишите /paysupport."
+    elif not access["paid"]:
+        text = (
+            "GPT открывается после оплаты тарифа в Telegram Stars. "
+            "Бонусы не тратятся на GPT. Посмотреть варианты можно в тарифах."
+        )
+    elif access["busy"]:
+        text = "Ваш ответ GPT уже готовится."
+    elif access["blocked"] or not access["left"]:
+        text = "Лимит GPT исчерпан. Сохранённые ответы доступны в истории."
+    elif not question or len(question) > 500:
+        text = (
+            f"Осталось запросов GPT: {access['left']}. Пришлите вопрос до 500 знаков, например:\n\n"
+            "/gpt Что поможет мне решиться на перемены?\n\n"
+            "Не указывайте имена, даты рождения и контакты. Я попрошу подтвердить отправку."
+        )
+    elif QUESTION_ALIASES.get(question, question) in QUESTIONS:
+        text = (
+            "Этот вопрос уже есть в авторской колоде. Откройте его в приложении "
+            "и при желании добавьте разбор GPT под результатом."
+        )
+    else:
+        key = uuid4().hex
+        rows.insert(
+            0,
+            [
+                InlineKeyboardButton(
+                    text=f"{label} · 1 GPT", callback_data=f"gpt:{key}:{n}"
+                )
+                for label, n in (("Одна карта", 1), ("Три карты", 3))
+            ],
+        )
+        await m.reply(
+            f"Осталось запросов GPT: {access['left']}.\n\n"
+            "Бот вытянет карты, а GPT свяжет их с вашим вопросом. Нажимая кнопку, вы разрешаете "
+            "передать OpenAI текст вопроса, язык, карты, день и знак зодиака, если он указан. "
+            "Ответ сохранится в истории. Без нажатия ничего не отправится.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+        )
+        return
+    await m.answer(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+@dp.callback_query(F.data.startswith("gpt:"), F.message.chat.type == ChatType.PRIVATE)
+async def confirm_gpt(q):
+    original = getattr(q.message, "reply_to_message", None)
+    try:
+        _, raw_key, count = q.data.split(":")
+        key = UUID(raw_key)
+        if (
+            count not in {"1", "3"}
+            or not original
+            or not original.from_user
+            or original.from_user.id != q.from_user.id
+            or not original.text
+            or time.time() - q.message.date.timestamp() > 900
+        ):
+            raise ValueError
+        question = original.text.partition(" ")[2].strip()
+        if (
+            not 0 < len(question) <= 500
+            or QUESTION_ALIASES.get(question, question) in QUESTIONS
+        ):
+            raise ValueError
+    except ValueError:
+        await q.answer("Откройте новый вопрос командой /gpt", show_alert=True)
+        return
+    await q.answer()
+    try:
+        result = await draw(
+            Draw(
+                key=key,
+                spread="Одна карта" if count == "1" else "Три карты",
+                picks=list(range(int(count))),
+                question=question,
+                consent=True,
+            ),
+            q.from_user.id,
+        )
+    except HTTPException as exc:
+        await q.message.answer(str(exc.detail))
+        return
+    cards = "\n".join(
+        f"{c['position']}: {c['name']}" + (" (перевёрнутая)" if c["reversed"] else "")
+        for c in result["cards"]
+    )
+    text = f"✦ {result['spread']} · GPT\n{cards}\n\n{result['answer']}\n\nДля размышления, не предсказание."
+    options = dict(
+        reply_markup=InlineKeyboardMarkup(
+            inline_keyboard=[[web_button("Открыть историю", "journal")]]
+        ),
+        link_preview_options=LinkPreviewOptions(is_disabled=True),
+    )
+    try:
+        await q.message.edit_text(text, **options)
+    except TelegramBadRequest:
+        await q.message.answer(text, **options)
+
+
 @dp.message(F.chat.type == ChatType.PRIVATE, F.text)
 async def answer_text(m):
     command = m.text.split("@", 1)[0].lower()
     if command.startswith("/") and command not in ("/skip", "/cancel"):
         await m.answer(
-            "Открыть меню — /start. Заполнить анкету — /profile. Поддержка — /paysupport."
+            "Меню — /start. Расклад — /gpt. Анкета — /profile. Поддержка — /paysupport."
         )
         return
     async with Session.begin() as db:
@@ -430,6 +584,9 @@ async def main(*, handle_signals=True):
             commands=[
                 BotCommand(
                     command="start", description="Открыть меню и продолжить анкету"
+                ),
+                BotCommand(
+                    command="gpt", description="Задать свой вопрос картам с GPT"
                 ),
                 BotCommand(command="profile", description="Настроить профиль"),
                 BotCommand(command="stop", description="Выключить напоминания"),

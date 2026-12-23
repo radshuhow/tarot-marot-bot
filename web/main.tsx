@@ -31,6 +31,7 @@ import {
 import { Admin, Journal, Plans, Profile } from "./account";
 import { InterviewScreen } from "./setup";
 import { Library, Reflection } from "./diary";
+import { GptStart, Insights, gptTitle } from "./gpt";
 import {
   Deck,
   Draft,
@@ -47,6 +48,7 @@ import "@fontsource/cormorant-garamond/cyrillic-600.css";
 import "@fontsource/cormorant-garamond/latin-600.css";
 import "./style.css";
 import "./personal.css";
+import "./gpt.css";
 
 tg.ready();
 if (inTelegram) {
@@ -97,7 +99,7 @@ function App() {
     queryKey: ["me"],
     queryFn: () => api<Account>("me"),
     retry: false,
-    refetchInterval: 300000,
+    refetchInterval: (query) => (query.state.data?.gpt.busy ? 3000 : 300000),
   });
   if (!data)
     return (
@@ -148,6 +150,8 @@ function Shell({
     if (page === "questions") return [home, questions];
     if (page === "profile") return [home, "Профиль"];
     if (page === "journal") return [home, journal];
+    if (page === "plans") return [home, "Тарифы"];
+    if (page === "gpt") return [home, gptTitle];
     return [home];
   });
   const page = stack[stack.length - 1];
@@ -155,7 +159,8 @@ function Shell({
   const [reason, explain] = useState("");
   const [filter, search] = useState("");
   const [group, expand] = useState("");
-  const [question, ask] = useState("");
+  const [question, ask] = useState({ text: "", gpt: false });
+  const [personalQuestion, write] = useState("");
   const [draft, update] = useState<Draft>();
   const [result, show] = useState<Reading>();
   const [journalTab, toggle] = useState("Недавние");
@@ -223,6 +228,7 @@ function Shell({
         notify("Данные не обновились. Проверьте подключение.");
     } catch (e) {
       notify(e instanceof Error ? e.message : "Не удалось выполнить действие");
+      if (sync && m.gpt.paid) void refresh();
     } finally {
       running.current = false;
       wait(false);
@@ -240,12 +246,19 @@ function Shell({
     study(id);
     nav("Значение карты");
   }
-  function choose(q: string) {
-    ask(q);
+  function choose(q: string, gpt = false) {
+    const text = Object.hasOwn(m.question_aliases, q)
+      ? m.question_aliases[q]
+      : q;
+    ask({ text, gpt: gpt && !m.book_questions.includes(text) });
     nav("Расклад");
   }
-  function start(spread: string, q = "") {
+  function start(spread: string, q = "", gpt = false) {
     haptic();
+    if (spread === gptTitle) {
+      nav(gptTitle);
+      return;
+    }
     if (spread === questions) {
       nav(questions, true);
       return;
@@ -258,7 +271,11 @@ function Shell({
       plans("Для этой практики нужен Premium или VIP.");
       return;
     }
-    if (!m.left && spread !== dailyCard && spread !== "Гороскоп") {
+    if (gpt && !m.ai) {
+      plans("Для разбора нужен доступный запрос GPT.");
+      return;
+    }
+    if (!gpt && !m.left && spread !== dailyCard && spread !== "Гороскоп") {
       plans("Запросы закончились. Карта дня и гороскоп по-прежнему доступны.");
       return;
     }
@@ -267,6 +284,7 @@ function Shell({
       question: q,
       picks: [],
       partner: "",
+      gpt,
       consent: false,
       key: requestKey(),
     });
@@ -288,9 +306,17 @@ function Shell({
     if (!draft) return;
     run(async () => {
       const reading = await api<Reading>("read", "POST", {
-        ...draft,
+        key: draft.key,
+        question: draft.question,
+        spread: draft.spread,
+        picks: draft.picks,
+        consent: draft.gpt && draft.consent,
         partner: draft.partner || null,
       });
+      if (draft.gpt) {
+        write("");
+        await client.invalidateQueries({ queryKey: ["gpt"] });
+      }
       haptic();
       show(reading);
       route((prev) => [...prev.slice(0, -1), "Результат"]);
@@ -398,6 +424,23 @@ function Shell({
           {page === "Значение карты" && (
             <Library selected={card} learn={learn} />
           )}
+          {page === gptTitle && (
+            <GptStart
+              m={m}
+              value={personalQuestion}
+              write={write}
+              choose={(q) => choose(q, true)}
+              plans={() =>
+                plans(
+                  "GPT доступен после оплаты. Обычные запросы и бонусы считаются отдельно.",
+                )
+              }
+              history={() => {
+                toggle("GPT");
+                nav(journal);
+              }}
+            />
+          )}
           {page === questions && (
             <Questions
               m={m}
@@ -406,14 +449,16 @@ function Shell({
               group={group}
               expand={expand}
               pick={choose}
-              plans={() => plans("Свой вопрос доступен на VIP.")}
+              gpt={() => nav(gptTitle)}
             />
           )}
           {page === "Расклад" && (
             <Spreads
               m={m}
-              question={question}
-              choose={(s) => start(s, question)}
+              question={question.text}
+              gpt={question.gpt}
+              change={(gpt) => ask({ ...question, gpt })}
+              choose={(s) => start(s, question.text, question.gpt)}
             />
           )}
           {page === "Выбор карт" && draft && (
@@ -471,6 +516,19 @@ function Shell({
                   Копировать
                 </button>
               </div>
+              <Insights
+                key={result.reading_id}
+                m={m}
+                reading={result}
+                show={show}
+                run={run}
+                notify={notify}
+                plans={() =>
+                  plans(
+                    "Выберите тариф для разбора без повторного вытягивания карт.",
+                  )
+                }
+              />
               <Reflection m={m} r={result} run={run} notify={notify} />
               <button
                 className="primary full"

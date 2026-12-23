@@ -7,6 +7,11 @@ export interface Card {
   id?: number;
   reversed: boolean;
 }
+export type InsightMode = "synthesis" | "steps" | "clarify";
+export interface Section {
+  title: string;
+  text: string;
+}
 export interface Reading {
   reading_id: number;
   spread: string;
@@ -15,7 +20,8 @@ export interface Reading {
   cards: Card[];
   facts: Record<string, string | number>;
   answer: string;
-  sections?: { title: string; text: string }[];
+  sections?: Section[];
+  insights?: { mode: InsightMode; followup: string; sections: Section[] }[];
   source?: "book" | "ai" | "local";
   note?: string;
 }
@@ -55,8 +61,17 @@ export interface Account {
   demo_plans: boolean;
   admin: boolean;
   ai: boolean;
+  gpt: {
+    paid: boolean;
+    ready: boolean;
+    limit: number;
+    left: number;
+    busy: boolean;
+    blocked: boolean;
+  };
   plan: string;
-  plans: Record<string, { rub: number; limit: number }>;
+  plan_days: Record<string, number>;
+  plans: Record<string, { rub: number; limit: number; gpt_limit: number }>;
   expires?: string;
   stars: Record<string, number>;
   today: string;
@@ -70,6 +85,7 @@ export interface Account {
   basic_spreads: string[];
   questions: Record<string, string[]>;
   book_questions: string[];
+  question_aliases: Record<string, string>;
   invite: string;
 }
 
@@ -96,7 +112,7 @@ export async function api<T>(
   const controller = new AbortController();
   const timeout = window.setTimeout(
     () => controller.abort(),
-    path === "read" ? 75000 : 15000,
+    path === "read" || path.startsWith("gpt/") ? 55000 : 15000,
   );
   try {
     const res = await fetch("/api/" + path, {

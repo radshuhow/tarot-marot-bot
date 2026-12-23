@@ -25,14 +25,19 @@ for suit, area in zip(
         "импульс выбор сотрудничество пауза конфликт обмен оценка практика зрелость итог любопытство решимость понимание мастерство".split(),
     ):
         deck[f"{rank} {suit}"] = f"{area} · {theme}"
+
+PLAN_DAYS = {"DAY": 1, "BASIC": 30, "PREMIUM": 30, "VIP": 30}
+BASE_PLANS = {"FREE", "DAY", "BASIC"}
+
 catalog = dict(
     deck=deck,
     questions=json.loads((ROOT / "questions.json").read_text(encoding="utf-8")),
     plans={
-        k: dict(limit=n, rub=p)
-        for k, n, p in zip(
-            ["FREE", "BASIC", "PREMIUM", "VIP"], [3, 1, 3, 10], [0, 200, 455, 1000]
-        )
+        "FREE": dict(limit=3, gpt_limit=0, rub=0),
+        "DAY": dict(limit=1, gpt_limit=1, rub=29),
+        "BASIC": dict(limit=1, gpt_limit=1, rub=200),
+        "PREMIUM": dict(limit=3, gpt_limit=3, rub=455),
+        "VIP": dict(limit=10, gpt_limit=10, rub=1000),
     },
     spreads={
         "Одна карта": ["Ситуация"],

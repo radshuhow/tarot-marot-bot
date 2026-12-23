@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Literal
 
-from pydantic import PositiveInt
+from pydantic import Field, PositiveInt
 from pydantic_settings import BaseSettings
 from sqlalchemy import (
     JSON,
@@ -29,13 +29,16 @@ class Settings(BaseSettings):
     app_url: str = ""
     admin_ids: list[int] = []
     ai_url: str = "https://api.openai.com/v1"
-    ai_key: str = ""
-    ai_model: str = "gpt-4o-mini"
-    fallback_model: str = ""
+    ai_key: str = Field(default="", repr=False)
+    ai_model: str = "gpt-6-luna"
+    fallback_model: str = ""  # Legacy setting; never issue a second paid request.
+    ai_day_cents: int = Field(default=25, ge=0)
+    ai_month_cents: int = Field(default=500, ge=0)
+    ai_total_cents: int = Field(default=1500, ge=0)
     bot_name: str = ""
     keitaro_url: str = ""
     brand: str = "Arcana AI"
-    stars: dict[Literal["BASIC", "PREMIUM", "VIP"], PositiveInt] = {}
+    stars: dict[Literal["DAY", "BASIC", "PREMIUM", "VIP"], PositiveInt] = {}
 
 
 settings = Settings(_env_file=ROOT / ".env")

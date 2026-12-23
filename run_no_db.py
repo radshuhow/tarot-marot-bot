@@ -114,6 +114,7 @@ def main():
         MODE="production" if telegram else "test",
         DATABASE_URL="sqlite+aiosqlite:///" + (DATA / filename).as_posix(),
         STARS="{}",
+        AI_KEY="",
         KEITARO_URL="",
     )
     # Own the port before starting a tunnel, even if another demo is running.
@@ -127,7 +128,6 @@ def main():
         if not telegram:
             os.environ.update(
                 BOT_TOKEN="",
-                AI_KEY="",
                 BOT_NAME="",
                 ADMIN_IDS="[1]" if args.admin else "[]",
             )

@@ -107,12 +107,16 @@ async def test_quoted_price_renewal_and_refund(client, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_provider_fallback_and_data_minimization(monkeypatch):
+async def test_provider_single_attempt_and_data_minimization(monkeypatch):
     calls = []
 
     def provider(request):
         data = json.loads(request.content)
         calls.append(data["model"])
+        assert request.url == "https://api.openai.com/v1/chat/completions"
+        assert not data["store"] and data["max_completion_tokens"] <= 480
+        assert data["reasoning_effort"] == "none"
+        assert data["response_format"]["json_schema"]["strict"] is True
         payload = json.loads(data["messages"][1]["content"])
         assert set(payload) == {
             "spread",
@@ -122,10 +126,23 @@ async def test_provider_fallback_and_data_minimization(monkeypatch):
             "facts",
             "language",
         }
+        assert payload["facts"] == {"Знак": "Телец"}
+        assert "Гость" not in str(payload) and "1991" not in str(payload)
         if len(calls) == 1:
             return httpx.Response(503)
         return httpx.Response(
-            200, json={"choices": [{"message": {"content": "Ответ"}}]}
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {
+                            "content": '{"insight":"Ответ","why":"Символы","action":"Шаг"}'
+                        },
+                    }
+                ],
+                "usage": {"prompt_tokens": 420, "completion_tokens": 110},
+            },
         )
 
     transport = httpx.MockTransport(provider)
@@ -133,11 +150,10 @@ async def test_provider_fallback_and_data_minimization(monkeypatch):
     monkeypatch.setattr(
         httpx, "AsyncClient", lambda **kwargs: factory(transport=transport, **kwargs)
     )
+    monkeypatch.setattr(gateway, "local", False)
     for key, value in {
         "mode": "production",
         "ai_key": "mock",
-        "ai_url": "https://test.invalid",
-        "ai_model": "first",
         "fallback_model": "second",
     }.items():
         monkeypatch.setattr(api.settings, key, value)
@@ -145,15 +161,21 @@ async def test_provider_fallback_and_data_minimization(monkeypatch):
         "spread": "Совместимость",
         "day": "2026-01-01",
         "partner": "1991-07-05",
-        "facts": {},
+        "facts": {"Знак": "Телец", "birth": "1991-07-05"},
         "cards": [],
         "question": "",
     }
-    assert (
-        await gateway.interpret({"name": "Гость", "birth": "2000-05-10"}, reading)
-        == "Ответ"
+    body = gateway.prepare(
+        {"name": "Гость", "birth": "2000-05-10"}, reading, "synthesis"
     )
-    assert calls == ["first", "second"]
+    assert (await gateway.interpret(body)).error == "http_503"
+    assert calls == ["gpt-6-luna"]
+    result = await gateway.interpret(body)
+    assert result.answer.insight == "Ответ" and result.tokens == (420, 110)
+    assert calls == ["gpt-6-luna"] * 2
+    monkeypatch.setattr(api.settings, "ai_url", "https://test.invalid")
+    assert (await gateway.interpret(body)).error == "disabled"
+    assert len(calls) == 2
 
 
 def test_all_editorial_entries_are_reachable():
@@ -223,8 +245,12 @@ async def test_book_overrides_ai_and_favorites_are_private(client, monkeypatch):
     c, uid = client
     monkeypatch.setattr(api.settings, "mode", "production")
     monkeypatch.setattr(api.settings, "ai_key", "mock")
-    gateway = AsyncMock(side_effect=AssertionError("Unexpected AI request"))
-    monkeypatch.setattr(api, "interpret", gateway)
+    monkeypatch.setattr(gateway, "local", False)
+    monkeypatch.setattr(
+        gateway,
+        "interpret",
+        AsyncMock(side_effect=AssertionError("Unexpected AI request")),
+    )
     question = "Что человек чувствует ко мне?"
     payload = draw("Три карты", [2, 5, 8], question)
     r = (await c.post("/api/read", json=payload)).json()
@@ -251,9 +277,20 @@ async def test_ai_hold_failure_retry_and_concurrency(client, monkeypatch):
     c, uid = client
     monkeypatch.setattr(api.settings, "mode", "production")
     monkeypatch.setattr(api.settings, "ai_key", "mock")
-    async with Session.begin() as db:
-        db.add(User(id=uid, plan="BASIC"))
-    payload = draw("Одна карта", [1], "Что меня ждёт в ближайший месяц?")
+    monkeypatch.setattr(gateway, "local", False)
+    monkeypatch.setattr(api.settings, "stars", {"BASIC": 100})
+    p = SimpleNamespace(
+        currency="XTR",
+        total_amount=100,
+        invoice_payload=f"{uid}:BASIC:100",
+        telegram_payment_charge_id=str(uuid4()),
+    )
+    await bot.paid(
+        SimpleNamespace(
+            from_user=SimpleNamespace(id=uid), successful_payment=p, answer=AsyncMock()
+        )
+    )
+    payload = draw("Одна карта", [1], "Как мне подготовиться к переезду?")
     started, finish = asyncio.Event(), asyncio.Event()
 
     async def delayed(*args):
@@ -261,26 +298,35 @@ async def test_ai_hold_failure_retry_and_concurrency(client, monkeypatch):
         await finish.wait()
         raise RuntimeError
 
-    monkeypatch.setattr(api, "interpret", delayed)
+    monkeypatch.setattr(gateway, "interpret", delayed)
     assert (await c.post("/api/read", json=payload)).status_code == 422
     payload["consent"] = True
     task = asyncio.create_task(c.post("/api/read", json=payload))
     await asyncio.wait_for(started.wait(), 3)
     try:
-        assert (await asyncio.wait_for(c.get("/api/me"), 3)).json()["left"] == 0
+        account = (await asyncio.wait_for(c.get("/api/me"), 3)).json()
+        assert account["left"] == 1 and account["gpt"]["left"] == 0
         assert (await c.post("/api/read", json=payload)).status_code == 409
         assert (
             await c.post("/api/read", json={**payload, "key": str(uuid4())})
-        ).status_code == 402
+        ).status_code == 409
     finally:
         finish.set()
     assert (await task).status_code == 503
-    assert (await c.get("/api/me")).json()["left"] == 1
-    monkeypatch.setattr(api, "interpret", AsyncMock(return_value="Готово"))
-    assert (await c.post("/api/read", json=payload)).json()["answer"] == "Готово"
-    assert (await c.get("/api/me")).json()["left"] == 0
+    assert (await c.get("/api/me")).json()["gpt"]["left"] == 1
+    provider = AsyncMock(
+        return_value=gateway.Completion(
+            gateway.Answer(insight="Готово", why="Связь", action="Шаг"), (400, 150)
+        )
+    )
+    monkeypatch.setattr(gateway, "interpret", provider)
+    first = (await c.post("/api/read", json=payload)).json()
+    assert first["sections"][0]["text"] == "Готово"
+    assert (await c.post("/api/read", json=payload)).json() == first
+    provider.assert_awaited_once()
+    assert (await c.get("/api/me")).json()["gpt"]["left"] == 0
     async with Session() as db:
-        debits = await db.scalars(select(Event).filter_by(uid=uid, kind="debit"))
+        debits = await db.scalars(select(Event).filter_by(uid=uid, kind="gpt_use"))
         assert len(debits.all()) == 1
 
 

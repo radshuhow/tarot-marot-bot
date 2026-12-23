@@ -21,6 +21,15 @@ async def seed():
         }
         if updated != row.data:
             row.data = updated
+        plans = await db.get(Item, "plans", with_for_update=True)
+        plans.data = {
+            name: {**catalog["plans"].get(name, {}), **plans.data.get(name, {})}
+            for name in (catalog["plans"] | plans.data)
+        }
+        # The spending meter is shared by all API and bot processes. Never reset on deploy.
+        await db.execute(
+            insert(Item).values(name="gpt_budget", data={}).on_conflict_do_nothing()
+        )
 
 
 if __name__ == "__main__":

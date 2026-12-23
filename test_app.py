@@ -47,7 +47,7 @@ async def test_flow(monkeypatch):
                     json=dict(spread=spread, picks=picks, key=key or str(uuid.uuid4())),
                 )
 
-            assert (await draw()).status_code == 503
+            assert (await draw()).status_code == 422
             monkeypatch.setattr(api.settings, "mode", "test")
             assert (await c.get("/api/me")).json()["left"] == 3
             assert (await draw("Три карты", [1, 1, 2])).status_code == 422

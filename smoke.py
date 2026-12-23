@@ -135,6 +135,15 @@ def exercise(browser, url):
         page.set_viewport_size({"width": w, "height": h})
         shot(f"home-{w}")
     page.set_viewport_size({"width": 390, "height": 844})
+    click("Расклад с GPT")
+    page.get_by_text("Пример · без запроса").wait_for()
+    shot("gpt-preview")
+    click("Тарифы")
+    click("Попробовать DAY в демо")
+    expect(page.locator(".current h2")).to_have_text("24 часа")
+    click("Попробовать FREE в демо")
+    expect(page.locator(".current h2")).to_have_text("FREE")
+    click("Сегодня")
     page.locator(".suggest").click()
     page.get_by_text("Одна карта", exact=True).wait_for()
     click("Сегодня")
@@ -172,6 +181,8 @@ def exercise(browser, url):
     assert page.locator(".insight").inner_text() == answer
     click("История")
     shot("history")
+    click("GPT")
+    page.get_by_text("Здесь появятся личные расклады", exact=False).wait_for()
     click("Заметки")
     page.get_by_role("searchbox").fill("первый шаг")
     page.locator(".journal").click()
@@ -212,6 +223,9 @@ def exercise(browser, url):
     click("Управление")
     page.get_by_text("Пользователи", exact=False).wait_for()
     shot("admin")
+    click("Остановить новые запросы GPT")
+    click("Снять паузу GPT")
+    page.get_by_text("Остановить новые запросы GPT").wait_for()
 
     page.locator("header .balance").click()
     click("Попробовать VIP в демо")
@@ -237,8 +251,95 @@ def exercise(browser, url):
     click("Пройти анкету заново")
     click("Сразу к картам")
     page.get_by_text("Здравствуйте, Алиса!").wait_for()
+    exercise_paid_ui(page, url, click, shot)
     assert not errors, errors
     page.close()
+
+
+def exercise_paid_ui(page, url, click, shot):
+    """Browser-only fixtures; no test switch exists on the production server."""
+    me = page.request.get(url + "/api/me").json()
+    me.update(test=False, demo_plans=False, ai=True)
+    me["gpt"].update(ready=True, paid=True, left=3, limit=10)
+    result = next(r for r in me["history"] if len(r["cards"]) == 3)
+    sections = [
+        {
+            "title": "Суть",
+            "text": "Начните с небольшого дела, которое можно завершить за вечер.",
+        },
+        {
+            "title": "Как это связано",
+            "text": "Маг напоминает о навыках, Отшельник помогает выбрать свой ритм, а Звезда возвращает к долгой цели.",
+        },
+        {
+            "title": "Что попробовать",
+            "text": "Выберите один инструмент и сделайте первый набросок.",
+        },
+    ]
+    calls = []
+
+    def post(route):
+        data = route.request.post_data_json
+        assert data["consent"] is True
+        if route.request.url.endswith("/read"):
+            assert data["spread"] == "Три карты" and data["picks"] == [0, 1, 2]
+            for card, card_id, name in zip(
+                result["cards"], [1, 9, 17], ["Маг", "Отшельник", "Звезда"]
+            ):
+                card.update(id=card_id, name=name, theme="")
+            result.update(
+                source="ai",
+                question=data["question"],
+                sections=sections,
+                answer="\n".join(s["text"] for s in sections),
+            )
+        else:
+            assert data["mode"] == "steps"
+            result["insights"] = [
+                {
+                    "mode": "steps",
+                    "followup": "",
+                    "sections": [
+                        {
+                            "title": "Три шага",
+                            "text": "1. Найдите спокойное место.\n2. Поставьте таймер на 15 минут.\n3. Отметьте, что захотелось продолжить.",
+                        }
+                    ],
+                }
+            ]
+        calls.append(data)
+        me["gpt"]["left"] -= 1
+        route.fulfill(json=result)
+
+    page.route("**/api/me", lambda route: route.fulfill(json=me))
+    page.route("**/api/read", post)
+    page.route("**/api/gpt/*", post)
+    page.route("**/api/gpt", lambda route: route.fulfill(json=[result]))
+    page.goto(url + "/?page=gpt")
+    page.get_by_label("Ваш вопрос GPT").fill("Как вернуться к любимому делу?")
+    shot("gpt-question")
+    click("Выбрать расклад")
+    click("Три карты")
+    for i in (1, 2, 3):
+        page.get_by_role("button", name=f"Карта {i}", exact=True).click()
+    submit = page.get_by_text("Получить разбор · 1 GPT", exact=True)
+    expect(submit).to_be_disabled()
+    page.get_by_role("checkbox").check()
+    assert not calls
+    submit.click()
+    page.get_by_text("Суть", exact=True).wait_for()
+    page.set_viewport_size({"width": 320, "height": 740})
+    click("Три шага")
+    expect(page.get_by_text("Отправить · 1 GPT")).to_be_disabled()
+    page.get_by_role("checkbox").check()
+    click("Отправить · 1 GPT")
+    page.locator(".oracle-answer").wait_for()
+    shot("gpt-steps-320")
+    click("История")
+    click("GPT")
+    page.locator(".journal").click()
+    expect(page.locator(".oracle-answer")).to_contain_text("Поставьте таймер")
+    assert len(calls) == 2
 
 
 def main():

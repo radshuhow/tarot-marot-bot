@@ -14,11 +14,11 @@ import {
   Shuffle,
   Sparkles,
   Sun,
-  WandSparkles,
   X,
 } from "lucide-react";
 import { Account, Reading, dayLabel, haptic, requestKey } from "./client";
 import { LibraryLink } from "./diary";
+import { GptConsent, GptLink, gptTitle } from "./gpt";
 
 export const dailyCard = "Карта дня";
 export const horoscope = "Гороскоп";
@@ -32,7 +32,8 @@ const practices = [
 
 export function locked(m: Account, spread: string) {
   return (
-    ["FREE", "BASIC"].includes(m.plan) && !m.basic_spreads.includes(spread)
+    ["FREE", "DAY", "BASIC"].includes(m.plan) &&
+    !m.basic_spreads.includes(spread)
   );
 }
 
@@ -137,6 +138,7 @@ export function Home({
           )}
           <h2>Мои практики</h2>
           <div className="practice-list">
+            <GptLink m={m} open={() => start(gptTitle)} />
             {practices.map(([title, subtitle, Icon], i) => {
               const premium = i !== 0 && locked(m, title);
               return (
@@ -149,7 +151,9 @@ export function Home({
                     <Icon />
                   </span>
                   <span>
-                    <strong>{title}</strong>
+                    <strong>
+                      {title === questions ? "Готовые вопросы" : title}
+                    </strong>
                     <small>
                       {m.daily[title] ? "Открыть прогноз" : subtitle}
                     </small>
@@ -172,7 +176,7 @@ export function Home({
               <small>
                 {m.bonus_claimed
                   ? "Следующий — завтра"
-                  : "+1 запрос на любой доступный расклад"}
+                  : "+1 обычный запрос · без GPT"}
               </small>
             </span>
             {m.bonus_claimed ? <Check /> : <b>Забрать</b>}
@@ -187,7 +191,7 @@ export function Home({
 export function Questions({
   m,
   pick,
-  plans,
+  gpt,
   filter,
   search,
   group,
@@ -195,13 +199,12 @@ export function Questions({
 }: {
   m: Account;
   pick: (q: string) => void;
-  plans: () => void;
+  gpt: () => void;
   filter: string;
   search: (v: string) => void;
   group: string;
   expand: (v: string) => void;
 }) {
-  const [custom, edit] = useState("");
   const normalize = (s: string) => s.toLowerCase().replaceAll("ё", "е").trim();
   const query = normalize(filter);
   const groups = Object.entries(m.questions)
@@ -224,6 +227,7 @@ export function Questions({
           onChange={(e) => search(e.target.value)}
         />
       </div>
+      {!query && !group && <GptLink m={m} open={gpt} />}
       {!groups.length && (
         <p className="empty">Ничего не нашлось. Попробуйте другое слово.</p>
       )}
@@ -258,35 +262,6 @@ export function Questions({
           </div>
         );
       })}
-      {m.ai &&
-        (m.plan === "VIP" ? (
-          <form
-            className="panel"
-            onSubmit={(e) => {
-              e.preventDefault();
-              pick(custom.trim());
-            }}
-          >
-            <label>
-              Свой вопрос
-              <textarea
-                maxLength={500}
-                rows={3}
-                value={custom}
-                onChange={(e) => edit(e.target.value)}
-                placeholder="Что вас волнует?"
-              />
-            </label>
-            <button disabled={!custom.trim()} className="primary">
-              Выбрать расклад <ArrowRight />
-            </button>
-          </form>
-        ) : (
-          <button className="row" onClick={plans}>
-            <WandSparkles />
-            Свой вопрос <span className="tag">VIP</span>
-          </button>
-        ))}
     </>
   );
 }
@@ -294,22 +269,37 @@ export function Questions({
 export function Spreads({
   m,
   question,
+  gpt,
+  change,
   choose,
 }: {
   m: Account;
   question: string;
+  gpt: boolean;
+  change: (gpt: boolean) => void;
   choose: (s: string) => void;
 }) {
+  const book = m.book_questions.includes(question);
+  const listed = Object.values(m.questions).some((qs) => qs.includes(question));
   return (
     <>
       <p className="quote">{question}</p>
+      {listed && !book && m.ai && (
+        <div className="tabs">
+          <button aria-pressed={!gpt} onClick={() => change(false)}>
+            Обычный
+          </button>
+          <button aria-pressed={gpt} onClick={() => change(true)}>
+            С GPT
+          </button>
+        </div>
+      )}
       <p className="muted">
-        {m.book_questions.includes(question)
-          ? "Авторская трактовка для каждой карты"
-          : m.ai
-            ? "Индивидуальная трактовка AI"
-            : "Общие значения карт и советы для размышления"}{" "}
-        · 1 запрос
+        {book
+          ? "Авторская трактовка каждой карты · 1 обычный запрос"
+          : gpt
+            ? `Личный разбор · 1 GPT из ${m.gpt.left}. Обычный запрос не расходуется.`
+            : "Общие значения карт и советы · 1 обычный запрос"}
       </p>
       {Object.entries(m.spreads)
         .filter(([name, slots]) => name !== dailyCard && slots.length)
@@ -339,6 +329,7 @@ export interface Draft {
   key: string;
   picks: number[];
   partner: string;
+  gpt: boolean;
   consent: boolean;
 }
 export function Deck({
@@ -359,8 +350,7 @@ export function Deck({
   const n = positions.length;
   const daily = spread === dailyCard || spread === horoscope;
   const needsPartner = spread === "Совместимость";
-  const ai =
-    m.ai && spread !== dailyCard && !m.book_questions.includes(question);
+  const ai = draft.gpt;
   const [round, shuffle] = useState(0);
   const deck = useRef<HTMLDivElement>(null);
   function change(changes: Partial<Draft>) {
@@ -488,17 +478,10 @@ export function Deck({
         </div>
       )}
       {ai && (
-        <label className="toggle">
-          <input
-            type="checkbox"
-            checked={consent}
-            onChange={(e) => change({ consent: e.target.checked })}
-          />
-          <span>
-            Разрешаю отправить вопрос, карты, язык и результаты расчётов
-            AI-провайдеру. Имя и даты рождения не передаются.
-          </span>
-        </label>
+        <GptConsent
+          checked={consent}
+          onChange={(v) => change({ consent: v })}
+        />
       )}
       <button
         className="primary full"
@@ -508,16 +491,26 @@ export function Deck({
           picks.length !== n ||
           (needsPartner &&
             (!partner || partner > m.today || partner < "1900-01-01")) ||
-          (ai && !consent)
+          (ai && (!consent || !m.ai))
         }
       >
         <Sparkles />
-        {busy ? "Готовим ответ…" : n ? "Получить ответ" : "Показать результат"}
+        {busy
+          ? "Готовим ответ…"
+          : ai
+            ? "Получить разбор · 1 GPT"
+            : n
+              ? "Получить ответ"
+              : "Показать результат"}
       </button>
       <p className="note">
-        {daily
-          ? "Бесплатно · один результат на день"
-          : `Стоимость — 1 запрос · доступно ${m.left}`}
+        {ai
+          ? m.ai
+            ? `Осталось запросов GPT: ${m.gpt.left}`
+            : "Сейчас GPT недоступен. Запрос не списан."
+          : daily
+            ? "Бесплатно · один результат на день"
+            : `Стоимость — 1 запрос · доступно ${m.left}`}
       </p>
     </div>
   );
@@ -534,6 +527,7 @@ export function Interpretation({
     <article>
       <p className="kicker">
         {dayLabel(r.day)} · {r.spread}
+        {r.source === "ai" && " · GPT"}
       </p>
       {r.question && <h2 className="reading-question">{r.question}</h2>}
       {!!r.cards.length && (
@@ -556,7 +550,7 @@ export function Interpretation({
                 />
               </button>
               <figcaption>{c.name}</figcaption>
-              {(r.cards.length === 1 || !r.sections) && (
+              {(r.cards.length === 1 || !r.sections || r.source === "ai") && (
                 <small>
                   {c.reversed ? "Перевёрнутая · " : ""}
                   {c.theme}
@@ -584,7 +578,7 @@ export function Interpretation({
                 {title === "Совет на день" && <Moon />}
                 {title}
               </h2>
-              {r.cards.length > 1 && r.cards[i] && (
+              {r.source !== "ai" && r.cards.length > 1 && r.cards[i] && (
                 <small className="gold">{r.cards[i].theme}</small>
               )}
               <p>{text}</p>
