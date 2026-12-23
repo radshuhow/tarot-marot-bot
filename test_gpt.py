@@ -18,6 +18,7 @@ import api
 import bot
 import gateway
 import gpt
+import seed as catalog_seed
 from catalog import catalog
 from models import Event, Item, Session, engine, settings
 from readings import QUESTIONS
@@ -43,7 +44,7 @@ async def app(monkeypatch):
     for key, value in {
         "ai_key": "mock",
         "mode": "production",
-        "stars": {"DAY": 15, "PREMIUM": 225, "VIP": 500},
+        "stars": {"BASIC": 100, "PREMIUM": 225, "VIP": 500, "UNLIMITED": 2500},
         "app_url": "https://example.invalid",
     }.items():
         monkeypatch.setattr(settings, key, value)
@@ -71,7 +72,7 @@ async def app(monkeypatch):
     await engine.dispose()
 
 
-async def checkout(uid, plan="DAY"):
+async def checkout(uid, plan="UNLIMITED"):
     payload = f"invoice:{uuid4()}"
     cost = settings.stars[plan]
     user = SimpleNamespace(id=uid)
@@ -105,13 +106,38 @@ async def checkout(uid, plan="DAY"):
     )
 
 
+async def test_catalog_upgrade_preserves_prices_and_later_edits(app, monkeypatch):
+    monkeypatch.setattr(catalog_seed, "local", True)
+    async with Session.begin() as db:
+        plans = await db.get(Item, "plans")
+        original = plans.data
+        plans.data = {"VIP": {"stars": 455, "limit": 10}, "DAY": {"limit": 1}}
+        (await db.get(Item, "spreads")).data = {"Одна карта": ["Ответ"]}
+    try:
+        await seed()
+        async with Session.begin() as db:
+            plans = await db.get(Item, "plans")
+            assert plans.data.keys() == catalog["plans"].keys()
+            assert plans.data["VIP"] == {**catalog["plans"]["VIP"], "stars": 455}
+            assert (await db.get(Item, "spreads")).data == catalog["spreads"]
+            plans.data = {**plans.data, "VIP": {**plans.data["VIP"], "limit": 6}}
+        await seed()
+        async with Session() as db:
+            assert (await db.get(Item, "plans")).data["VIP"]["limit"] == 6
+    finally:
+        async with Session.begin() as db:
+            (await db.get(Item, "plans")).data = original
+            (await db.get(Item, "spreads")).data = catalog["spreads"]
+
+
 async def test_free_daily_and_bonus_never_call_openai(app, monkeypatch):
     c, uid, provider = app
     monkeypatch.setattr(settings, "admin_ids", [uid])
-    assert (await c.post("/api/bonus")).is_success
+    assert not (await c.post("/api/bonus")).is_success
     async with Session.begin() as db:
         user = await api.account(db, uid)
         user.purchased = 100
+        user.bonus = 5
     for name, picks in (("Карта дня", [0]), ("Гороскоп", [])):
         r = (await c.post("/api/read", json=spread(spread=name, picks=picks))).json()
         assert r["source"] in {"book", "local"}
@@ -135,16 +161,36 @@ async def test_free_daily_and_bonus_never_call_openai(app, monkeypatch):
     await checkout(uid)
     async with Session.begin() as db:
         user = await api.account(db, uid)
-        user.plan = "VIP"
+        user.plan = "UNLIMITED"
         user.expires = datetime.now(timezone.utc) + timedelta(days=30)
     assert not (await c.get("/api/me")).json()["ai"]
     assert (await c.post("/api/read", json=spread())).status_code == 403
     provider.assert_not_awaited()
 
 
-async def test_day_pass_one_paid_use_even_across_midnight_and_refund(app, monkeypatch):
+@pytest.mark.parametrize("code,limit", [("BASIC", 1), ("PREMIUM", 3), ("VIP", 5)])
+async def test_standard_subscriptions_cannot_use_medium(app, code, limit):
     c, uid, provider = app
-    assert (await c.get("/api/me")).json()["stars"]["DAY"] == 15
+    await bot.paid(await checkout(uid, code))
+    me = (await c.get("/api/me")).json()
+    assert me["left"] == limit and not me["ai"] and not me["gpt"]["limit"]
+    assert (await c.post("/api/read", json=spread())).status_code == 403
+    for _ in range(limit):
+        result = await c.post("/api/read", json=spread(question=next(iter(QUESTIONS))))
+        assert result.json()["source"] == "book"
+    assert (
+        await c.post("/api/read", json=spread(question=next(iter(QUESTIONS))))
+    ).status_code == 402
+    rid = result.json()["reading_id"]
+    assert (
+        await c.post(f"/api/gpt/{rid}", json={"mode": "steps", "consent": True})
+    ).status_code == 403
+    provider.assert_not_awaited()
+
+
+async def test_unlimited_local_and_separate_paid_limit_and_refund(app, monkeypatch):
+    c, uid, provider = app
+    assert "DAY" not in (await c.get("/api/me")).json()["stars"]
     purchase = await checkout(uid)
     assert (await c.post("/api/read", json=spread())).status_code == 403
     now = datetime.now(timezone.utc)
@@ -152,54 +198,59 @@ async def test_day_pass_one_paid_use_even_across_midnight_and_refund(app, monkey
     await bot.paid(purchase)
     purchase.answer.assert_awaited_once()
     me = (await c.get("/api/me")).json()
-    assert me["plan"] == "DAY" and me["gpt"]["left"] == 1 and me["ai"]
+    assert me["unlimited"] and me["gpt"]["left"] == 10 and me["ai"]
     assert (
-        abs((datetime.fromisoformat(me["expires"]) - now).total_seconds() - 86400) < 5
+        abs((datetime.fromisoformat(me["expires"]) - now).total_seconds() - 30 * 86400)
+        < 5
     )
     assert "DAY" not in me["stars"]
-    assert (await c.post("/api/invoice/DAY")).status_code == 409
+    assert (await c.post("/api/invoice/DAY")).status_code == 403
     assert (
         await c.post("/api/read", json=spread(spread="Неделя", picks=list(range(7))))
-    ).status_code == 403
+    ).status_code == 422
+    for _ in range(12):
+        assert (
+            await c.post("/api/read", json=spread(question=next(iter(QUESTIONS))))
+        ).is_success
+    assert (await c.get("/api/me")).json()["gpt"]["left"] == 10
+    provider.assert_not_awaited()
     assert (await c.post("/api/read", json=spread(consent=False))).status_code == 422
     assert (await c.post("/api/read", json=spread(consent="true"))).status_code == 422
     req = spread()
     first = await c.post("/api/read", json=req)
     assert first.json()["source"] == "ai"
-    await c.post("/api/bonus")
+    for _ in range(9):
+        assert (await c.post("/api/read", json=spread())).is_success
+    assert (await c.post("/api/read", json=spread())).status_code == 402
     tomorrow = now.date() + timedelta(days=1)
     monkeypatch.setattr(gpt, "today_for", lambda u: tomorrow)
-    assert (await c.get("/api/me")).json()["gpt"]["left"] == 0
-    assert (await c.post("/api/read", json=spread())).status_code == 402
+    assert (await c.get("/api/me")).json()["gpt"]["left"] == 10
     await bot.refunded(purchase)
     assert not (await c.get("/api/me")).json()["gpt"]["paid"]
     assert (await c.post("/api/read", json=spread())).status_code == 403
     assert (await c.post("/api/read", json=req)).json() == first.json()
-    assert (await c.get("/api/gpt")).json() == [first.json()]
-    provider.assert_awaited_once()
+    assert first.json() in (await c.get("/api/gpt")).json()
+    assert provider.await_count == 10
 
 
 async def test_preview_paid_calculations_and_return_visits_never_generate(app):
     c, uid, provider = app
     await c.put("/api/me", json={"name": "Алиса", "birth": "1995-02-15"})
-    sample = (await c.get("/api/example/Совместимость")).json()
+    sample = (await c.get("/api/example/Нумерология")).json()
     assert sample["facts"]["Знак"] == "Близнецы" and "reading_id" not in sample
-    assert (
-        await c.get("/api/example/Совместимость?partner=2003-01-01")
-    ).json() == sample
-    assert (await c.get("/api/example/Нумерология")).is_success
+    assert (await c.get("/api/example/Совместимость")).status_code == 422
     assert (await c.get("/api/example/Три карты")).status_code == 422
-    req = spread(spread="Совместимость", picks=[], partner="1994-01-13")
+    req = spread(spread="Нумерология", picks=[])
     assert (await c.post("/api/read", json=req)).status_code == 403
     me = (await c.get("/api/me")).json()
     assert me["history"] == [] and me["left"] == 3
-    purchase = await checkout(uid, "PREMIUM")
+    purchase = await checkout(uid)
     await bot.paid(purchase)
     await c.put("/api/me", json={"birth": "1994-06-09"})
     pair = (await c.post("/api/read", json=req)).json()
-    assert pair["source"] == "local" and pair["facts"] == sample["facts"]
+    assert pair["source"] == "local" and pair["facts"]["Знак"] == "Близнецы"
     assert (await c.post("/api/read", json=req)).json() == pair
-    assert pair["question"] == "" and req["partner"] not in str(pair)
+    assert pair["question"] == "" and "1994-06-09" not in str(pair)
     rid = pair["reading_id"]
     async with Session() as db:
         assert "partner" not in (await db.get(Event, rid)).data
@@ -209,7 +260,7 @@ async def test_preview_paid_calculations_and_return_visits_never_generate(app):
         assert r["guide"]["basis"] and r["guide"]["journal"]
         assert r["source"] == "local" and "GPT" not in r["answer"]
     me = (await c.get("/api/me")).json()
-    assert me["gpt"]["left"] == 3 and me["left"] == 1
+    assert me["gpt"]["left"] == 10 and me["unlimited"]
     provider.assert_not_awaited()
     clarify = {
         "mode": "clarify",
@@ -219,10 +270,7 @@ async def test_preview_paid_calculations_and_return_visits_never_generate(app):
     result = (await c.post(f"/api/gpt/{rid}", json=clarify)).json()
     provider.assert_awaited_once()
     sent = provider.await_args.args[0].decode()
-    assert all(
-        value not in sent
-        for value in ("Алиса", "1994-06-09", req["partner"], pair["answer"])
-    )
+    assert all(value not in sent for value in ("Алиса", "1994-06-09", pair["answer"]))
     assert result["answer"] == pair["answer"]
     await bot.refunded(purchase)
     assert (await c.get("/api/saved")).json() == [result]
@@ -242,10 +290,11 @@ async def test_chat_and_invoice_terms_match_and_stale_quotes_cannot_charge(
     message = SimpleNamespace(from_user=SimpleNamespace(id=uid), answer=AsyncMock())
     await bot.show_plans(message)
     text = message.answer.await_args.args[0]
-    assert "DAY · 15 ★" in text and "PREMIUM · 225 ★" in text
-    assert "VIP · 500 ★" in text and "BASIC" not in text
+    assert "DAY ·" not in text and "PREMIUM · 225 ★" in text
+    assert "VIP · 500 ★" in text and "BASIC · 100 ★" in text
+    assert "UNLIMITED · 2500 ★" in text and "GPT" not in text
     url = "/api/invoice/PREMIUM"
-    quote = {"current_plan": "FREE", "stars": 225, "limit": 3, "gpt_limit": 3}
+    quote = {"current_plan": "FREE", "stars": 225, "limit": 3, "gpt_limit": 0}
     for key, wrong in (
         ("stars", 224),
         ("limit", 4),
@@ -256,7 +305,10 @@ async def test_chat_and_invoice_terms_match_and_stale_quotes_cannot_charge(
     telegram.create_invoice_link.assert_not_awaited()
     assert (await c.post(url, json=quote)).is_success
     details = telegram.create_invoice_link.await_args.kwargs
-    assert "GPT: 3" in details["description"] and "30 дней" in details["description"]
+    assert (
+        "Запросов в день: 3" in details["description"]
+        and "30 дней" in details["description"]
+    )
     query = SimpleNamespace(
         from_user=message.from_user,
         invoice_payload=details["payload"],
@@ -267,12 +319,9 @@ async def test_chat_and_invoice_terms_match_and_stale_quotes_cannot_charge(
     )
     with monkeypatch.context() as paused:
         paused.setattr(settings, "ai_day_cents", 0)
-        await bot.checkout(query)
-        assert query.answer.await_args.kwargs["ok"] is False
-        assert (await c.post(url, json=quote)).status_code == 409
         await bot.show_plans(message)
         paused_text = message.answer.await_args.args[0]
-        assert "DAY ·" not in paused_text and "GPT: 3" not in paused_text
+        assert "UNLIMITED · продажи закрыты" in paused_text
         assert "PREMIUM · 225 ★" in paused_text
     async with Session.begin() as db:
         plans = await db.get(Item, "plans")
@@ -288,10 +337,13 @@ async def test_chat_and_invoice_terms_match_and_stale_quotes_cannot_charge(
         assert (await c.post(url, json=quote)).status_code == 409
         with monkeypatch.context() as paused:
             paused.setattr(settings, "ai_total_cents", 0)
-            assert (await c.get("/api/me")).json()["stars"] == {"PREMIUM": 225}
+            assert (await c.get("/api/me")).json()["stars"] == {
+                "BASIC": 100,
+                "PREMIUM": 225,
+            }
             assert (await c.post("/api/invoice/VIP")).status_code == 409
             await bot.show_plans(message)
-            assert "VIP ·" not in message.answer.await_args.args[0]
+            assert "VIP · продажи закрыты" in message.answer.await_args.args[0]
             telegram.create_invoice_link.assert_awaited_once()
     finally:
         async with Session.begin() as db:
@@ -309,7 +361,7 @@ async def test_wrong_stars_amount_does_not_grant_access(app):
     provider.assert_not_awaited()
 
 
-async def test_expired_day_has_no_access(app):
+async def test_expired_unlimited_has_no_access(app):
     c, uid, provider = app
     purchase = await checkout(uid)
     await bot.paid(purchase)
@@ -321,7 +373,9 @@ async def test_expired_day_has_no_access(app):
     provider.assert_not_awaited()
 
 
-async def test_day_invoice_checks_provider_and_concurrent_checkout(app, monkeypatch):
+async def test_unlimited_invoice_checks_provider_and_concurrent_checkout(
+    app, monkeypatch
+):
     c, uid, provider = app
     telegram = AsyncMock()
     telegram.__aenter__.return_value = telegram
@@ -329,22 +383,23 @@ async def test_day_invoice_checks_provider_and_concurrent_checkout(app, monkeypa
     monkeypatch.setattr(bot, "Bot", lambda token: telegram)
     with monkeypatch.context() as offline:
         offline.setattr(settings, "ai_key", "")
-        assert "DAY" not in (await c.get("/api/me")).json()["stars"]
-        assert (await c.post("/api/invoice/DAY")).status_code == 409
+        assert "UNLIMITED" not in (await c.get("/api/me")).json()["stars"]
+        assert (await c.post("/api/invoice/UNLIMITED")).status_code == 409
         telegram.create_invoice_link.assert_not_awaited()
     queries = []
     for _ in range(2):
-        assert (await c.post("/api/invoice/DAY")).json() == "https://t.me/invoice"
+        assert (await c.post("/api/invoice/UNLIMITED")).json() == "https://t.me/invoice"
         invoice = telegram.create_invoice_link.await_args.kwargs
         assert (
-            "24 часа" in invoice["description"] and "GPT: 1" in invoice["description"]
+            "без ограничений" in invoice["description"]
+            and "10 ответов" in invoice["description"]
         )
-        assert invoice["currency"] == "XTR" and invoice["prices"][0].amount == 15
+        assert invoice["currency"] == "XTR" and invoice["prices"][0].amount == 2500
         queries.append(
             SimpleNamespace(
                 from_user=SimpleNamespace(id=uid),
                 invoice_payload=invoice["payload"],
-                total_amount=15,
+                total_amount=2500,
                 currency="XTR",
                 id=uuid4().hex,
                 answer=AsyncMock(),
@@ -370,7 +425,7 @@ async def test_failed_outputs_have_a_bounded_attempt_limit_and_no_user_debit(
         assert (await c.post("/api/read", json=spread())).status_code == 503
     assert (await c.post("/api/read", json=spread())).status_code == 429
     quota = (await c.get("/api/me")).json()["gpt"]
-    assert quota["left"] == 1 and quota["blocked"] and provider.await_count == 3
+    assert quota["left"] == 10 and quota["blocked"] and provider.await_count == 3
     monkeypatch.setattr(settings, "admin_ids", [uid])
     stats = (await c.get("/api/admin")).json()["gpt"]
     assert stats["completed"] == 0 and not stats["uncertain"]
@@ -381,7 +436,7 @@ async def test_failed_outputs_have_a_bounded_attempt_limit_and_no_user_debit(
 
 async def test_addons_keep_book_private_and_are_reused(app, monkeypatch):
     c, uid, provider = app
-    await bot.paid(await checkout(uid, "PREMIUM"))
+    await bot.paid(await checkout(uid))
     await c.put(
         "/api/me", json={"name": "Анна", "birth": "1994-06-12", "focus": "work"}
     )
@@ -432,14 +487,14 @@ async def test_addons_keep_book_private_and_are_reused(app, monkeypatch):
             == req["question"]
         )
     me = (await c.get("/api/me")).json()
-    assert me["gpt"]["left"] == 0 and me["left"] == 2
+    assert me["gpt"]["left"] == 7 and me["unlimited"]
 
 
 @pytest.mark.parametrize("cap", ["day", "month", "total"])
 async def test_budget_atomic_across_accounts_and_survives_seed(app, monkeypatch, cap):
     c, uid, provider = app
-    await bot.paid(await checkout(uid, "VIP"))
-    await bot.paid(await checkout(uid - 1, "VIP"))
+    await bot.paid(await checkout(uid))
+    await bot.paid(await checkout(uid - 1))
     reserve = gateway.price(settings.ai_model)
     async with Session.begin() as db:
         row = await db.get(Item, "gpt_budget")
@@ -468,7 +523,7 @@ async def test_budget_atomic_across_accounts_and_survives_seed(app, monkeypatch,
 
 async def test_unknown_cost_and_emergency_stop(app, monkeypatch):
     c, uid, provider = app
-    await bot.paid(await checkout(uid, "PREMIUM"))
+    await bot.paid(await checkout(uid))
     assert (await c.put("/api/admin/gpt", json={"paused": True})).status_code == 403
     monkeypatch.setattr(settings, "admin_ids", [uid])
     assert (await c.put("/api/admin/gpt", json={"paused": True})).is_success
@@ -482,7 +537,7 @@ async def test_unknown_cost_and_emergency_stop(app, monkeypatch):
     assert report["budget"]["total"]["used"] == pytest.approx(
         gateway.price(settings.ai_model) / 1e9
     )
-    assert (await c.get("/api/me")).json()["gpt"]["left"] == 3
+    assert (await c.get("/api/me")).json()["gpt"]["left"] == 10
     monkeypatch.setattr(settings, "ai_total_cents", 0)
     assert (await c.post("/api/read", json=spread())).status_code == 503
     provider.assert_awaited_once()
@@ -492,7 +547,7 @@ async def test_chat_requires_payment_and_explicit_confirmation(app):
     c, uid, provider = app
     m = SimpleNamespace(
         from_user=SimpleNamespace(id=uid),
-        text="/gpt Что поможет в работе?",
+        text="/medium Что поможет в работе?",
         answer=AsyncMock(),
         reply=AsyncMock(),
     )
@@ -502,7 +557,9 @@ async def test_chat_requires_payment_and_explicit_confirmation(app):
     await bot.ask_gpt(m)
     m.reply.assert_awaited_once()
     provider.assert_not_awaited()
-    button = m.reply.await_args.kwargs["reply_markup"].inline_keyboard[0][1]
+    buttons = m.reply.await_args.kwargs["reply_markup"].inline_keyboard[0]
+    assert len(buttons) == 1 and "Медиума" in buttons[0].text
+    button = buttons[0]
     message = SimpleNamespace(
         reply_to_message=m,
         date=datetime.now(timezone.utc),
@@ -522,7 +579,7 @@ async def test_chat_requires_payment_and_explicit_confirmation(app):
     me = (await c.get("/api/me")).json()
     assert (
         me["history"][0]["question"] == "Что поможет в работе?"
-        and not me["gpt"]["left"]
+        and me["gpt"]["left"] == 9
     )
     async with Session() as db:
         assert (

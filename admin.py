@@ -492,7 +492,8 @@ async def edit_plans(
                 for k in ["limit", "rub"]
             )
             and type(values.get("gpt_limit")) is int
-            and 0 <= values["gpt_limit"] <= (0 if plan == "FREE" else 100)
+            and 0 <= values["gpt_limit"] <= (100 if plan == "UNLIMITED" else 0)
+            and (plan != "UNLIMITED" or values["limit"] == 0)
             and (
                 "stars" not in values
                 or (
@@ -503,13 +504,14 @@ async def edit_plans(
             )
         ):
             raise HTTPException(
-                422, "Проверьте цены и лимиты. GPT: 0–100, для FREE только 0."
+                422,
+                "Проверьте цены и лимиты. Ответы Медиума доступны только в Unlimited: до 100 в день.",
             )
         if plan not in settings.stars and values.get("stars") != previous.get("stars"):
             raise HTTPException(422, "Продажи этого тарифа не включены на сервере.")
         for key, label in (
             ("limit", "запросы"),
-            ("gpt_limit", "GPT"),
+            ("gpt_limit", "Медиум"),
             ("stars", "★"),
             ("rub", "₽"),
         ):

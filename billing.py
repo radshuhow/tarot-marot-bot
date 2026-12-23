@@ -30,7 +30,7 @@ def prices(plans):
     return {
         plan: plans[plan].get("stars", value)
         for plan, value in settings.stars.items()
-        if plan in plans
+        if plan in PLAN_DAYS and plan in plans
     }
 
 
@@ -50,10 +50,8 @@ async def offers(db, user, plans, ready):
     result = {}
     for code, stars in costs.items():
         limits = plans[code]
-        gpt_limit = limits.get("gpt_limit", 0) if ready else 0
-        if not limits["limit"] and not gpt_limit:
-            continue
-        if code == "DAY" and (user.plan != "FREE" or not gpt_limit):
+        gpt_limit = limits["gpt_limit"] if ready and code == "UNLIMITED" else 0
+        if not (gpt_limit if code == "UNLIMITED" else limits["limit"]):
             continue
         result[code] = {
             "current_plan": user.plan,
@@ -76,7 +74,13 @@ def period(user, today):
 
 
 async def balances(db, u, today):
-    cap = (await db.get(Item, "plans")).data[u.plan]["limit"]
+    if u.plan == "UNLIMITED":
+        return {"plan": 0, "bonus": u.bonus, "purchased": u.purchased}
+    if u.plan == "DAY":
+        # Honour the local allowance of a previously purchased day pass.
+        cap = 1
+    else:
+        cap = (await db.get(Item, "plans")).data[u.plan]["limit"]
     spent = await db.scalar(
         select(func.count())
         .select_from(Event)
@@ -138,7 +142,11 @@ async def paid_access(db, user):
     ):
         return False
     payload = data.get("invoice")
-    if payload == f"{user.id}:{user.plan}:{amount}" and user.plan != "DAY":
+    if payload == f"{user.id}:{user.plan}:{amount}" and user.plan in (
+        "BASIC",
+        "PREMIUM",
+        "VIP",
+    ):
         return True  # A settled legacy Stars payment, not a new invoice.
     if not payload:
         return False

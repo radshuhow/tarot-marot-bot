@@ -28,7 +28,6 @@ from catalog import (
     PLAN_DAYS,
     QUESTION_ALIASES,
     ROOT,
-    deck,
 )
 from models import Event, Item, Session, User, insert, local, settings
 from personal import (
@@ -43,7 +42,7 @@ from personal import (
     prompt,
     public_profile,
 )
-from readings import BOOK, QUESTIONS, from_book, offline
+from readings import QUESTIONS, from_book, offline
 from rewards import reward
 from sky import calculate
 
@@ -185,9 +184,7 @@ async def me(request: Request, uid: TelegramID, x_timezone: str = Header("")):
             funds=funds,
             left=sum(funds.values()),
             daily={e.data["spread"]: reading(e) for e in today_readings},
-            bonus_claimed=bool(
-                await db.scalar(select(Event.id).filter_by(key=f"bonus:{uid}:{today}"))
-            ),
+            unlimited=u.plan == "UNLIMITED",
             favorites=[int(key.split(":")[1]) for key in favorites],
             history=[dict(reading(e), date=e.created) for e in history],
             stars={code: quote["stars"] for code, quote in quotes.items()},
@@ -293,13 +290,12 @@ class Draw(BaseModel):
     spread: str = Field(max_length=64)
     question: str = Field(default="", max_length=500)
     picks: list[StrictInt] = Field(max_length=7)
-    partner: date | None = None
     consent: StrictBool = False
 
 
 async def complete(db, user, event, result, fund, billing_period):
     event.kind, event.data = "reading", result
-    if fund != "daily":
+    if fund not in ("daily", "unlimited"):
         if fund in ("bonus", "purchased"):
             setattr(user, fund, getattr(user, fund) - 1)
         db.add(
@@ -353,23 +349,20 @@ async def draw(d: Draw, uid: TelegramID):
         custom = bool(question) and not any(
             question in qs for qs in cat["questions"].values()
         )
-        if custom and u.plan not in PLAN_DAYS:
-            raise HTTPException(403, "Для своего вопроса нужен оплаченный тариф.")
+        if custom and u.plan != "UNLIMITED":
+            raise HTTPException(
+                403, "Свой вопрос Медиуму доступен на тарифе Unlimited."
+            )
         if positions and not daily and not question and settings.mode != "test":
             raise HTTPException(422, "Выберите вопрос для расклада.")
-        if d.spread in ("Совместимость", "Нумерология") and not u.profile.get("birth"):
+        if d.spread == "Нумерология" and not u.profile.get("birth"):
             raise HTTPException(422, "Укажите дату рождения в профиле")
-        if d.spread == "Совместимость":
-            if not d.partner or not date(1900, 1, 1) <= d.partner <= today:
-                raise HTTPException(422, "Проверьте дату рождения партнёра")
-        elif d.partner:
-            raise HTTPException(422, "Дата партнёра нужна только для совместимости")
         billing_period = period(u, today)
-        fund = "daily"
+        fund = "unlimited" if u.plan == "UNLIMITED" else "daily"
         with_gpt = bool(
             question and question not in QUESTIONS and (custom or d.consent)
         )
-        if not daily and not with_gpt:
+        if not daily and not with_gpt and u.plan != "UNLIMITED":
             funds = await balances(db, u, today)
             fund = next((f for f, amount in funds.items() if amount), None)
             if not fund:
@@ -400,10 +393,10 @@ async def draw(d: Draw, uid: TelegramID):
                 "theme": deck[i][1],
                 "reversed": False,
             }
-            for p, i in zip(positions, d.picks)
+            for p, i in zip(positions, d.picks, strict=True)
         ]
         result = {
-            "facts": calculate(u.profile, today, d.spread, d.partner),
+            "facts": calculate(u.profile, today, d.spread, None),
             "question": question,
             "spread": d.spread,
             "cards": cards,
@@ -523,35 +516,11 @@ async def saved(uid: TelegramID):
 
 
 @app.get("/api/example/{spread}")
-async def example(spread: Literal["Совместимость", "Нумерология"], uid: TelegramID):
-    # One fixed fictional example per practice, never a paid reading or a draw.
-    facts = (
-        {
-            "Знак": "Близнецы",
-            "Жизненный путь": 2,
-            "Знак партнёра": "Козерог",
-            "Путь партнёра": 1,
-        }
-        if spread == "Совместимость"
-        else {"Знак": "Близнецы", "Жизненный путь": 2, "Число дня": 7, "Число имени": 3}
-    )
+async def example(spread: Literal["Нумерология"], uid: TelegramID):
+    facts = {"Знак": "Близнецы", "Жизненный путь": 2, "Число дня": 7, "Число имени": 3}
     result = {"facts": facts, "spread": spread}
     offline(result)
     return result
-
-
-@app.get("/api/library")
-async def library(uid: TelegramID):
-    return [
-        {
-            "id": CARD_IDS[name],
-            "name": name,
-            "theme": theme,
-            "meaning": BOOK["daily"][name][0],
-            "advice": BOOK["daily"][name][1],
-        }
-        for name, theme in deck.items()
-    ]
 
 
 @app.get("/api/support")
@@ -657,19 +626,6 @@ async def notes(uid: TelegramID, before: int | None = None):
             .limit(50)
         )
         return [dict(reading(e), note=text) for e, text in rows]
-
-
-@app.post("/api/bonus")
-async def bonus(uid: TelegramID):
-    async with Session.begin() as db:
-        u = await account(db, uid)
-        await set_zone(db, u, "UTC")
-        key = f"bonus:{uid}:{today_for(u)}"
-        if await db.scalar(select(Event).filter_by(key=key)):
-            raise HTTPException(409, "Сегодня бонус уже получен")
-        u.bonus += 1
-        db.add(Event(uid=uid, kind="bonus", key=key, data={"amount": 1}))
-    return True
 
 
 @app.post("/api/demo/plan/{plan}")

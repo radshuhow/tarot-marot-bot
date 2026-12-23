@@ -1,15 +1,19 @@
-from datetime import date
+from datetime import UTC, date, datetime, time
 from math import degrees
+from zoneinfo import ZoneInfo
 
 import ephem
 
 
-def sky(day):
-    instant = ephem.Date(day.isoformat().replace("-", "/") + " 12:00")
+def sky(day, zone="UTC"):
+    tz = ZoneInfo(zone)
+    noon = datetime.combine(day, time(12), tzinfo=tz)
+    instant = ephem.Date(noon.astimezone(UTC).replace(tzinfo=None))
     moon = ephem.Moon(instant)
+    full = ephem.next_full_moon(instant).datetime().replace(tzinfo=UTC)
     result = {
         "Освещённость Луны": f"{moon.phase:.1f}%",
-        "Полнолуние (UTC)": str(ephem.next_full_moon(instant)),
+        "Полнолуние": full.astimezone(tz).strftime("%d.%m.%Y %H:%M"),
     }
     for name, body in [
         ("Солнце", ephem.Sun),
@@ -43,7 +47,7 @@ def sign(birth):
 
 
 def calculate(profile, today, spread, partner):
-    result = sky(today) if spread == "Гороскоп" else {}
+    result = sky(today, profile.get("zone", "UTC")) if spread == "Гороскоп" else {}
     if profile.get("birth"):
         birth = date.fromisoformat(profile["birth"])
         result["Знак"] = sign(birth)

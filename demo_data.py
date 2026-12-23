@@ -33,14 +33,12 @@ async def examples(*, owner=False):
         "Дарья",
         "Саша",
     ]
-    tariffs = {"DAY": 15, "BASIC": 100, "PREMIUM": 225, "VIP": 500}
+    tariffs = {"BASIC": 100, "PREMIUM": 225, "VIP": 500, "UNLIMITED": 2500}
     spreads = [
         "Карта дня",
         "Гороскоп",
-        "Совместимость",
         "Нумерология",
         "Три карты",
-        "Одна карта",
     ]
     now = datetime.now(UTC)
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -72,7 +70,7 @@ async def examples(*, owner=False):
                 plan = rng.choice(list(tariffs))
                 date = joined + timedelta(days=rng.randint(0, age))
                 key = f"stars:DEMO-{uid}"
-                expires = date + timedelta(days=1 if plan == "DAY" else 30)
+                expires = date + timedelta(days=30)
                 events.append(
                     Event(
                         uid=uid,

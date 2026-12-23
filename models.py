@@ -40,7 +40,9 @@ class Settings(BaseSettings):
     bot_name: str = ""
     keitaro_url: str = ""
     brand: str = "Arcana AI"
-    stars: dict[Literal["DAY", "BASIC", "PREMIUM", "VIP"], PositiveInt] = {}
+    stars: dict[
+        Literal["DAY", "BASIC", "PREMIUM", "VIP", "UNLIMITED"], PositiveInt
+    ] = {}
 
 
 settings = Settings(_env_file=ROOT / ".env")

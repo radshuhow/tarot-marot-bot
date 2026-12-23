@@ -39,13 +39,13 @@ ZONES = {
     "Asia/Almaty": "Алматы",
     "Europe/Berlin": "Берлин",
     "Asia/Yekaterinburg": "Екатеринбург",
-    "UTC": "UTC",
+    "UTC": "Гринвич",
 }
 ZODIAC = "Овен Телец Близнецы Рак Лев Дева Весы Скорпион Стрелец Козерог Водолей Рыбы".split()
 STEPS = {
     "intro": (
         "Давайте знакомиться",
-        "Подберём вопросы под вашу ситуацию. Начав анкету, вы разрешаете сохранять ответы и черновик в профиле. Любой вопрос можно пропустить. Для AI мы отдельно спросим разрешение.",
+        "Подберём вопросы под вашу ситуацию. Начав анкету, вы разрешаете сохранять ответы и черновик в профиле. Любой вопрос можно пропустить.",
     ),
     "name": (
         "Как к вам обращаться?",
@@ -66,10 +66,6 @@ STEPS = {
     "focus": (
         "Что сейчас важнее всего?",
         "Выберите тему. В ней мы предложим первый вопрос, а остальные темы останутся доступны.",
-    ),
-    "language": (
-        "На каком языке отвечать AI?",
-        "Интерфейс и авторские трактовки остаются на русском.",
     ),
     "zone": (
         "Какой у вас часовой пояс?",
@@ -111,6 +107,10 @@ def new_step(stage, draft):
 
 def begin(user, telegram_user=None, *, edit=False):
     profile = user.profile
+    state = profile.get("_setup", {})
+    if state.get("stage") == "language":
+        user.profile = {**profile, "_setup": new_step("zone", state["draft"])}
+        return
     if profile.get("_setup", {}).get("token"):
         return
     if not edit and (user.source is not None or set(profile) - {"zone"}):
@@ -138,8 +138,6 @@ def choices(stage, values):
         return {s: s for s in RELATIONSHIPS}
     if stage == "focus":
         return FOCUS
-    if stage == "language":
-        return LANGUAGES
     if stage == "zone":
         current = values.get("zone")
         if current and current not in ZONES:
@@ -162,8 +160,8 @@ def summary(values):
         else None,
         "Отношения": values.get("status"),
         "Тема": FOCUS.get(values.get("focus")),
-        "Язык AI": LANGUAGES.get(values.get("language", "ru")),
-        "Часовой пояс": values.get("zone") or "По устройству при первом входе",
+        "Часовой пояс": ZONES.get(values.get("zone"), values.get("zone"))
+        or "По устройству при первом входе",
         "Напоминания": f"{values.get('reminder_hour', 9):02}:00"
         if values.get("notifications")
         else "Выключены",
@@ -175,7 +173,7 @@ def prompt(profile):
     state = profile.get("_setup", {})
     if not state.get("token"):
         return None
-    stage = state["stage"]
+    stage = "zone" if state["stage"] == "language" else state["stage"]
     values = {**profile, **state["draft"]}
     title, hint = STEPS[stage]
     current = values.get(stage)
@@ -186,7 +184,7 @@ def prompt(profile):
             else "off"
         )
         hint += (
-            f" Время: {values['zone']}."
+            f" Время: {ZONES.get(values['zone'], values['zone'])}."
             if values.get("zone")
             else " Пояс определится при открытии приложения."
         )
@@ -268,6 +266,9 @@ def advance(user, token, action, value="", *, zone_locked=False):
         raise StaleStep("Этот шаг уже пройден. Продолжите с актуального вопроса.")
     stage = state["stage"]
     draft = dict(state["draft"])
+    if stage == "language":
+        user.profile = {**profile, "_setup": new_step("zone", draft)}
+        return
     steps = list(STEPS)
     if zone_locked:
         draft.pop("zone", None)

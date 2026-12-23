@@ -74,7 +74,7 @@ async def report(db):
 
 
 async def allowance(db, user, today):
-    paid = await paid_access(db, user)
+    paid = user.plan == "UNLIMITED" and await paid_access(db, user)
     limit = (
         (await db.get(Item, "plans")).data[user.plan].get("gpt_limit", 0) if paid else 0
     )
@@ -102,7 +102,7 @@ async def allowance(db, user, today):
         limit=limit,
         left=max(0, limit - used),
         busy=busy,
-        blocked=attempts >= limit + 2,
+        blocked=attempts >= limit + 2 or attempts - used >= 3,
     )
 
 
@@ -132,16 +132,19 @@ async def reserve(
 ):
     """Caller holds the account row. The global lock is released before network I/O."""
     if not consent:
-        raise HTTPException(422, "Подтвердите отправку данных в GPT.")
+        raise HTTPException(422, "Подтвердите отправку вопроса Медиуму.")
     today = today_for(user)
     quota = await allowance(db, user, today)
     if not quota["paid"]:
-        raise HTTPException(403, "Для GPT нужна подтверждённая оплата тарифа.")
+        raise HTTPException(
+            403, "Для разговора с Медиумом нужна подтверждённая оплата Unlimited."
+        )
     if quota["busy"]:
-        raise HTTPException(409, "Предыдущий ответ GPT ещё готовится.")
+        raise HTTPException(409, "Медиум ещё готовит предыдущий ответ.")
     if not quota["left"]:
         raise HTTPException(
-            402, "Запросы GPT закончились. Бонусы действуют только на обычные расклады."
+            402,
+            "Ответы Медиума на сегодня закончились. Обычные расклады доступны без ограничений.",
         )
     if quota["blocked"]:
         raise HTTPException(
@@ -157,7 +160,7 @@ async def reserve(
     day = utc_day()
     state = meter(budget.data, day) if budget else None
     if not state or not available(state):
-        raise HTTPException(503, "GPT временно недоступен. Запрос не списан.")
+        raise HTTPException(503, "Медиум временно недоступен. Запрос не списан.")
     reserve_cost = gateway.price(settings.ai_model)
     for k in caps():
         state[k] += reserve_cost
@@ -274,5 +277,5 @@ async def run(ticket):
     if cancelled:
         raise asyncio.CancelledError
     raise HTTPException(
-        503, "GPT не завершил ответ. Запрос не списан. Попробуйте позже."
+        503, "Медиум не завершил ответ. Запрос не списан. Попробуйте позже."
     )

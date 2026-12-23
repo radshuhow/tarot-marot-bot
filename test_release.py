@@ -360,11 +360,22 @@ async def test_ai_hold_failure_retry_and_concurrency(client, monkeypatch):
     monkeypatch.setattr(api.settings, "mode", "production")
     monkeypatch.setattr(api.settings, "ai_key", "mock")
     monkeypatch.setattr(gateway, "local", False)
-    monkeypatch.setattr(api.settings, "stars", {"BASIC": 100})
+    monkeypatch.setattr(api.settings, "stars", {"UNLIMITED": 2500})
+    invoice = f"invoice:{uuid4()}"
+    async with Session.begin() as db:
+        await api.account(db, uid)
+        db.add(
+            Event(
+                uid=uid,
+                kind="invoice",
+                key=invoice,
+                data={"stars": 2500, "plan": "UNLIMITED", "checkout": uuid4().hex},
+            )
+        )
     p = SimpleNamespace(
         currency="XTR",
-        total_amount=100,
-        invoice_payload=f"{uid}:BASIC:100",
+        total_amount=2500,
+        invoice_payload=invoice,
         telegram_payment_charge_id=str(uuid4()),
     )
     await bot.paid(
@@ -372,7 +383,7 @@ async def test_ai_hold_failure_retry_and_concurrency(client, monkeypatch):
             from_user=SimpleNamespace(id=uid), successful_payment=p, answer=AsyncMock()
         )
     )
-    payload = draw("Одна карта", [1], "Как мне подготовиться к переезду?")
+    payload = draw("Три карты", [1, 2, 3], "Как мне подготовиться к переезду?")
     started, finish = asyncio.Event(), asyncio.Event()
 
     async def delayed(*args):
@@ -387,7 +398,11 @@ async def test_ai_hold_failure_retry_and_concurrency(client, monkeypatch):
     await asyncio.wait_for(started.wait(), 3)
     try:
         account = (await asyncio.wait_for(c.get("/api/me"), 3)).json()
-        assert account["left"] == 1 and account["gpt"]["left"] == 0
+        assert (
+            account["unlimited"]
+            and account["gpt"]["left"] == 9
+            and account["gpt"]["busy"]
+        )
         assert (await c.post("/api/read", json=payload)).status_code == 409
         assert (
             await c.post("/api/read", json={**payload, "key": str(uuid4())})
@@ -395,7 +410,7 @@ async def test_ai_hold_failure_retry_and_concurrency(client, monkeypatch):
     finally:
         finish.set()
     assert (await task).status_code == 503
-    assert (await c.get("/api/me")).json()["gpt"]["left"] == 1
+    assert (await c.get("/api/me")).json()["gpt"]["left"] == 10
     provider = AsyncMock(
         return_value=gateway.Completion(
             gateway.Answer(insight="Готово", why="Связь", action="Шаг"), (400, 150)
@@ -406,7 +421,7 @@ async def test_ai_hold_failure_retry_and_concurrency(client, monkeypatch):
     assert first["sections"][0]["text"] == "Готово"
     assert (await c.post("/api/read", json=payload)).json() == first
     provider.assert_awaited_once()
-    assert (await c.get("/api/me")).json()["gpt"]["left"] == 0
+    assert (await c.get("/api/me")).json()["gpt"]["left"] == 9
     async with Session() as db:
         debits = await db.scalars(select(Event).filter_by(uid=uid, kind="gpt_use"))
         assert len(debits.all()) == 1
@@ -422,16 +437,15 @@ async def test_profile_bonus_and_access(client):
         await c.put("/api/me", json={"birth": "2100-01-01", "zone": "Europe/Moscow"})
     ).status_code == 422
     assert (
-        await c.post("/api/read", json=draw("Одна карта", [1], "Свой вопрос"))
+        await c.post("/api/read", json=draw("Три карты", [1, 2, 3], "Свой вопрос"))
     ).status_code == 403
     assert (await c.post("/api/read", json=draw("Нумерология", []))).status_code == 403
     assert (
         await c.post("/api/read", json=draw("Карта дня", [True]))
     ).status_code == 422
-    claims = await asyncio.gather(c.post("/api/bonus"), c.post("/api/bonus"))
-    assert sorted(r.status_code for r in claims) == [200, 409]
+    assert (await c.post("/api/bonus")).status_code in (404, 405)
     data = (await c.get("/api/me")).json()
-    assert data["left"] == 4 and data["bonus_claimed"]
+    assert data["left"] == 3 and "bonus_claimed" not in data
     assert (await c.put("/api/admin/questions", json={})).status_code == 403
 
 
@@ -453,6 +467,13 @@ async def test_first_start_and_admin_support(client, monkeypatch):
     ).is_success
     m.text = "/start another"
     await bot.welcome(m)
+    home = m.answer.await_args
+    assert all(
+        t not in home.args[0]
+        for t in ("GPT", "Бонус дня", "/profile", "Карты помогают")
+    )
+    rows = home.kwargs["reply_markup"].inline_keyboard
+    assert len(rows) == len(rows[0]) == 1 and "Открыть" in rows[0][0].text
     async with Session() as db:
         u = await db.get(User, uid)
         assert u.source == "first" and u.profile["name"] == "Аня"
@@ -515,11 +536,8 @@ async def test_journal_is_private_and_edits_never_change_draws(client, monkeypat
         and week["days"][daily["day"]] == 1
         and week["unique"] == 1
     )
-    gallery = (await c.get("/api/library")).json()
-    assert (
-        len(gallery) == 78
-        and gallery[daily["cards"][0]["id"]]["advice"] == daily["sections"][1]["text"]
-    )
+    assert (await c.get("/api/library")).status_code == 404
+    assert BOOK["daily"][daily["cards"][0]["name"]][1] == daily["sections"][1]["text"]
     assert (await c.get("/api/me")).json()["left"] == 3
     with monkeypatch.context() as other:
         other.setitem(api.app.dependency_overrides, api.identity, lambda: uid - 1)
@@ -602,6 +620,7 @@ async def test_interview_via_real_dispatcher_and_mini_app(client, monkeypatch):
         )
 
     first = await dispatch("/start source")
+    assert "AI" not in first.caption and "GPT" not in first.caption
     start = callback(first, "Начать анкету")
     assert "Как к вам" in (await dispatch(button=start, photo=True)).caption
     assert (await dispatch(button=start)).show_alert
@@ -629,17 +648,18 @@ async def test_interview_via_real_dispatcher_and_mini_app(client, monkeypatch):
 
     await step("answer", "work")
     assert (await step("back"))["stage"] == "focus"
-    await step("answer", "money")
-    await step("answer", "en")
+    zone = await step("answer", "money")
+    assert zone["stage"] == "zone" and zone["total"] == 7
     await step("answer", "Asia/Tbilisi")
     review = await step("answer", "20")
     assert review["summary"]["Напоминания"] == "20:00"
+    assert "Язык AI" not in review["summary"]
     await step("save")
     result = (await c.get("/api/me")).json()
     assert not result["onboarding"] and result["portrait"]["element"] == "Огонь"
     assert result["profile"] == dict(
         name="Аня",
-        language="en",
+        language="ru",
         birth="2000-03-21",
         gender="Женский",
         focus="money",

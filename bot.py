@@ -49,27 +49,9 @@ def home_message(user):
         lines.append(f"{info['sign']} · {info['element']} · Число пути {info['path']}")
     if user.profile.get("focus") in FOCUS:
         lines.append("Ваша тема: " + FOCUS[user.profile["focus"]])
-    lines.extend(
-        [
-            "",
-            f"Ваш тариф: {user.plan}. Карта дня и гороскоп — бесплатно. Бонус дня даёт ещё один обычный расклад.",
-            "Выберите готовый вопрос и прочитайте совет карт. Вечером вернитесь в дневник и отметьте, что пригодилось.",
-            "",
-            "Свой вопрос с деталями — /gpt. Сравнить тарифы — /plans.",
-            "Карты помогают подумать, но не предсказывают будущее.",
-            "Анкета — /profile · Выключить напоминания — /stop",
-        ]
-    )
+    lines.extend(["", f"Ваш тариф: {user.plan}. Карта дня и гороскоп — бесплатно."])
     return "\n".join(lines), InlineKeyboardMarkup(
-        inline_keyboard=[
-            [web_button("✦ Открыть " + settings.brand)],
-            [
-                web_button("Карта дня", "today"),
-                web_button("Задать вопрос", "questions"),
-            ],
-            [web_button("Мой дневник", "journal"), web_button("Профиль", "profile")],
-            [web_button("Расклад с GPT", "gpt"), web_button("Тарифы", "plans")],
-        ]
+        inline_keyboard=[[web_button("✦ Открыть " + settings.brand)]]
     )
 
 
@@ -86,7 +68,7 @@ def interview_message(user, limit, error=None):
     rows = []
     stage = step["stage"]
     if stage == "intro":
-        heading = f"✦ {settings.brand}\n\nКарта дня и гороскоп — бесплатно. Запросов в месяц на Free: {limit}. Ещё один можно получать каждый день как бонус."
+        heading = f"✦ Аркана\n\nКарта дня и гороскоп — бесплатно. Запросов в месяц на Free: {limit}."
         rows.append([button("Начать анкету", "start")])
     elif stage == "review":
         heading = "✦ Ваш профиль"
@@ -253,44 +235,18 @@ async def show_plans(m):
         f"Ваш тариф: {user.plan}",
         "",
         f"Бесплатно: карта дня, гороскоп и дневник. На FREE обычных раскладов в месяц: {plans['FREE']['limit']}.",
-        "Обычный расклад даёт значения карт по готовому вопросу. Его можно сохранить и перечитать бесплатно.",
+        "Один запрос — расклад из трёх карт на вопрос из списка. Перечитывать можно бесплатно.",
     ]
-    if any(q["gpt_limit"] for q in choices.values()) or (
-        ready and plans[user.plan].get("gpt_limit")
-    ):
+    for code in PLAN_DAYS:
+        price = f"{choices[code]['stars']} ★" if code in choices else "продажи закрыты"
+        plan = plans[code]
         lines.extend(
-            [
-                "",
-                "С GPT можно описать свою ситуацию. Например: «Мне предлагают новую работу. Как обсудить гибкий график?» Вы получите разбор карт и пример следующего шага.",
-                "Свой вопрос, уточнение или план из трёх шагов — по одному ответу GPT. Бонусы их не заменяют.",
-            ]
-        )
-    else:
-        lines.append("Сейчас GPT не предлагается. Обычные расклады работают.")
-    goals = {
-        "DAY": "Попробовать на 24 часа",
-        "BASIC": "Базовые расклады каждый день",
-        "PREMIUM": "Все расклады, совместимость и нумерология",
-        "VIP": "Все практики для нескольких тем в день",
-    }
-    for key, goal in goals.items():
-        if key not in choices:
-            continue
-        quote = choices[key]
-        counts = f"Обычных: {quote['limit']}"
-        if quote["gpt_limit"]:
-            counts += f" · GPT: {quote['gpt_limit']}"
-        lines.extend(
-            [
-                "",
-                f"{key} · {quote['stars']} ★ · {goal}",
-                counts + (" за весь срок." if key == "DAY" else " в день, 30 дней."),
-            ]
+            ["", f"{code} · {price} · ориентир {plan['rub']} ₽", plan_terms(code, plan)]
         )
     lines.extend(
         [
             "",
-            "Оплата в Telegram Stars, без автопродления. При смене тарифа остаток срока не переносится. Продление не обновляет дневной лимит."
+            "30 дней без автопродления. Оплата только в Telegram Stars. При смене тарифа остаток срока не переносится. Продление не обновляет дневной лимит."
             if choices
             else "Новые покупки сейчас недоступны. Помощь — /paysupport.",
         ]
@@ -298,11 +254,16 @@ async def show_plans(m):
     await m.answer(
         "\n".join(lines),
         reply_markup=InlineKeyboardMarkup(
-            inline_keyboard=[
-                [web_button("Сравнить тарифы", "plans")],
-                [web_button("Готовые вопросы", "questions")],
-            ]
+            inline_keyboard=[[web_button("Сравнить тарифы", "plans")]]
         ),
+    )
+
+
+def plan_terms(code, plan):
+    if code == "UNLIMITED":
+        return f"Расклады без ограничений. Свои вопросы Медиуму: до {plan['gpt_limit']} ответов в день."
+    return f"Запросов в день: {plan['limit']}." + (
+        " Включая нумерологию." if code != "BASIC" else ""
     )
 
 
@@ -322,17 +283,11 @@ async def make_invoice(uid, plan, shown=None):
                 "Условия изменились или тариф недоступен. Обновите тарифы перед оплатой.",
             )
         cost = quote["stars"]
-        duration = "24 часа с момента оплаты" if plan == "DAY" else "30 дней"
-        terms = f"Обычные расклады: {quote['limit']}"
-        if quote["gpt_limit"]:
-            terms += f", ответы GPT: {quote['gpt_limit']}"
-        else:
-            terms += ", без GPT"
-        terms += " за весь срок" if plan == "DAY" else " в день"
+        terms = plan_terms(plan, quote)
         if plan == user.plan:
-            terms += ". Продление не обновляет лимит сегодня"
+            terms += " Продление не обновляет лимит сегодня."
         elif user.plan != "FREE":
-            terms += f". Заменит {user.plan} без переноса оставшегося срока"
+            terms += f" Заменит {user.plan} без переноса оставшегося срока."
         db.add(
             Event(
                 uid=uid,
@@ -349,8 +304,8 @@ async def make_invoice(uid, plan, shown=None):
     try:
         async with Bot(settings.bot_token) as bot:
             return await bot.create_invoice_link(
-                title="GPT на 24 часа" if plan == "DAY" else plan,
-                description=f"{duration}, без автопродления. {terms}.",
+                title=plan,
+                description=f"30 дней, без автопродления. {terms}",
                 payload=payload,
                 currency="XTR",
                 prices=[LabeledPrice(label=plan, amount=cost)],
@@ -457,8 +412,6 @@ async def paid(m):
             invoice.data = {**invoice.data, "charged": key}
         else:
             plan = validate(uid, p)  # In-flight payments from the earlier bot.
-        if plan == "DAY" and u.plan != "FREE":
-            plan = None  # Never replace a longer subscription with a late pass.
         if not plan:
             db.add(
                 Event(
@@ -475,11 +428,7 @@ async def paid(m):
         else:
             await activate(db, u, plan, key, p)
     if plan:
-        await m.answer(
-            "GPT на 24 часа активирован. Открыть расклад — /gpt"
-            if plan == "DAY"
-            else "Активирован " + plan
-        )
+        await m.answer("Активирован " + plan)
     else:
         await m.answer(
             "Платёж требует сверки. Не оплачивайте повторно. Напишите /paysupport и описание проблемы."
@@ -562,42 +511,41 @@ async def refunded(m):
         )
 
 
-@dp.message(Command("gpt"), F.chat.type == ChatType.PRIVATE)
+@dp.message(Command("medium", "gpt"), F.chat.type == ChatType.PRIVATE)
 async def ask_gpt(m):
     question = m.text.partition(" ")[2].strip()
     async with Session.begin() as db:
         user = await account(db, m.from_user.id)
         access = await gpt.status(db, user)
-    rows = [[web_button("К раскладам", "questions"), web_button("Тарифы", "plans")]]
-    if not access["ready"]:
-        text = "GPT сейчас недоступен. Карта дня и обычные расклады работают без него."
-    elif user.plan != "FREE" and not access["paid"]:
-        text = "Платёж не подтверждён. Не платите повторно, напишите /paysupport."
+    rows = [
+        [
+            web_button(
+                "✦ Открыть " + settings.brand, "gpt" if access["paid"] else "plans"
+            )
+        ]
+    ]
+    if user.plan != "UNLIMITED":
+        text = "Свой вопрос Медиуму можно задать только на тарифе Unlimited. Вопрос не отправлен."
+    elif not access["ready"]:
+        text = "Медиум сейчас недоступен. Обычные расклады работают."
     elif not access["paid"]:
-        text = (
-            "Ваш вопрос пока никуда не отправлен.\n\n"
-            "В обычном раскладе вы читаете значения карт по готовой теме. "
-            "GPT свяжет карты с вашей ситуацией и предложит следующий шаг. "
-            "Например, как заговорить о совместных планах, если вы часто спорите.\n\n"
-            "Один разбор — один ответ GPT. Нужна подтверждённая оплата в Stars и ваше согласие. "
-            "Бонусы действуют только на обычные расклады. Варианты — /plans."
-        )
+        text = "Платёж не подтверждён. Не платите повторно, напишите /paysupport."
     elif access["busy"]:
-        text = "Ваш ответ GPT уже готовится."
+        text = "Медиум уже готовит ответ."
     elif not access["limit"]:
-        text = "В вашем тарифе нет ответов GPT. Сравнить условия — /plans."
+        text = "Ответы Медиума временно отключены."
     elif access["blocked"] or not access["left"]:
-        text = "Лимит GPT исчерпан. Сохранённые ответы доступны в истории."
+        text = "Лимит ответов Медиума исчерпан. Сохранённые ответы доступны в истории."
     elif not question or len(question) > 500:
         text = (
-            f"Осталось запросов GPT: {access['left']}. Пришлите вопрос до 500 знаков, например:\n\n"
-            "/gpt Что поможет мне решиться на перемены?\n\n"
+            f"Осталось ответов Медиума: {access['left']}. Пришлите вопрос до 500 знаков, например:\n\n"
+            "/medium Что поможет мне решиться на перемены?\n\n"
             "Не указывайте имена, даты рождения и контакты. Я попрошу подтвердить отправку."
         )
     elif QUESTION_ALIASES.get(question, question) in QUESTIONS:
         text = (
             "Этот вопрос уже есть в авторской колоде. Откройте его в приложении "
-            "и при желании добавьте разбор GPT под результатом."
+            "и при желании добавьте разбор Медиума под результатом."
         )
     else:
         key = uuid4().hex
@@ -605,14 +553,13 @@ async def ask_gpt(m):
             0,
             [
                 InlineKeyboardButton(
-                    text=f"{label} · 1 GPT", callback_data=f"gpt:{key}:{n}"
+                    text="Три карты · 1 ответ Медиума", callback_data=f"gpt:{key}:3"
                 )
-                for label, n in (("Одна карта", 1), ("Три карты", 3))
             ],
         )
         await m.reply(
-            f"Осталось запросов GPT: {access['left']}.\n\n"
-            "Бот вытянет карты, а GPT свяжет их с вашим вопросом. Нажимая кнопку, вы разрешаете "
+            f"Осталось ответов Медиума: {access['left']}.\n\n"
+            "Бот вытянет три карты, а Медиум свяжет их с вашим вопросом. Нажимая кнопку, вы разрешаете "
             "передать OpenAI текст вопроса, язык, карты, день и знак зодиака, если он указан. "
             "Ответ сохранится в истории. Без нажатия ничего не отправится.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
@@ -628,7 +575,7 @@ async def confirm_gpt(q):
         _, raw_key, count = q.data.split(":")
         key = UUID(raw_key)
         if (
-            count not in {"1", "3"}
+            count != "3"
             or not original
             or not original.from_user
             or original.from_user.id != q.from_user.id
@@ -643,15 +590,15 @@ async def confirm_gpt(q):
         ):
             raise ValueError
     except ValueError:
-        await q.answer("Откройте новый вопрос командой /gpt", show_alert=True)
+        await q.answer("Откройте новый вопрос командой /medium", show_alert=True)
         return
     await q.answer()
     try:
         result = await draw(
             Draw(
                 key=key,
-                spread="Одна карта" if count == "1" else "Три карты",
-                picks=list(range(int(count))),
+                spread="Три карты",
+                picks=[0, 1, 2],
                 question=question,
                 consent=True,
             ),
@@ -664,7 +611,7 @@ async def confirm_gpt(q):
         f"{c['position']}: {c['name']}" + (" (перевёрнутая)" if c["reversed"] else "")
         for c in result["cards"]
     )
-    text = f"✦ {result['spread']} · GPT\n{cards}\n\n{result['answer']}\n\nДля размышления, не предсказание."
+    text = f"✦ {result['spread']} · Медиум\n{cards}\n\n{result['answer']}"
     options = {
         "reply_markup": InlineKeyboardMarkup(
             inline_keyboard=[[web_button("Открыть историю", "journal")]]
@@ -681,9 +628,7 @@ async def confirm_gpt(q):
 async def answer_text(m):
     command = m.text.split("@", 1)[0].lower()
     if command.startswith("/") and command not in ("/skip", "/cancel"):
-        await m.answer(
-            "Меню — /start. Расклад — /gpt. Тарифы — /plans. Анкета — /profile. Поддержка — /paysupport."
-        )
+        await m.answer("Меню — /start. Поддержка — /paysupport.")
         return
     async with Session.begin() as db:
         user = await account(db, m.from_user.id)
@@ -718,7 +663,7 @@ async def main(*, handle_signals=True):
                     command="start", description="Открыть меню и продолжить анкету"
                 ),
                 BotCommand(
-                    command="gpt", description="Задать свой вопрос картам с GPT"
+                    command="medium", description="Личный вопрос Медиуму · Unlimited"
                 ),
                 BotCommand(
                     command="plans", description="За что платить и как выбрать тариф"

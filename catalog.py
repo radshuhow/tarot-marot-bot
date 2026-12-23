@@ -26,7 +26,7 @@ for suit, area in zip(
     ):
         deck[f"{rank} {suit}"] = f"{area} · {theme}"
 
-PLAN_DAYS = {"DAY": 1, "BASIC": 30, "PREMIUM": 30, "VIP": 30}
+PLAN_DAYS = {"BASIC": 30, "PREMIUM": 30, "VIP": 30, "UNLIMITED": 30}
 BASE_PLANS = {"FREE", "DAY", "BASIC"}
 
 catalog = dict(
@@ -34,26 +34,21 @@ catalog = dict(
     questions=json.loads((ROOT / "questions.json").read_text(encoding="utf-8")),
     plans={
         "FREE": dict(limit=3, gpt_limit=0, rub=0),
-        "DAY": dict(limit=1, gpt_limit=1, rub=29),
-        "BASIC": dict(limit=1, gpt_limit=1, rub=200),
-        "PREMIUM": dict(limit=3, gpt_limit=3, rub=455),
-        "VIP": dict(limit=10, gpt_limit=10, rub=1000),
+        "BASIC": dict(limit=1, gpt_limit=0, rub=199),
+        "PREMIUM": dict(limit=3, gpt_limit=0, rub=499),
+        "VIP": dict(limit=5, gpt_limit=0, rub=999),
+        # Unlimited applies to local readings, never to provider calls.
+        "UNLIMITED": dict(limit=0, gpt_limit=10, rub=4990),
     },
     spreads={
-        "Одна карта": ["Ситуация"],
         "Три карты": ["Прошлое", "Настоящее", "Будущее"],
-        "Пять карт": ["Ситуация", "Скрытое", "Препятствия", "Развитие", "Совет"],
-        "Да или нет": ["Ответ"],
-        "Отношения": ["Чувства", "Партнёр", "Сила", "Сложности", "Перспективы"],
-        "Неделя": "Пн Вт Ср Чт Пт Сб Вс".split(),
         "Карта дня": ["Тема дня"],
         "Гороскоп": [],
         "Нумерология": [],
-        "Совместимость": [],
     },
 )
 
 
 DAILY = {"Карта дня", "Гороскоп"}
-BASIC = DAILY | {"Одна карта", "Три карты", "Да или нет"}
+BASIC = DAILY | {"Три карты"}
 CARD_IDS = {name: i for i, name in enumerate(deck)}

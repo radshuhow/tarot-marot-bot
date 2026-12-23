@@ -1,7 +1,10 @@
 import asyncio
+from datetime import UTC, datetime
+
+from sqlalchemy import select
 
 from catalog import QUESTION_ALIASES, catalog
-from models import Base, Item, Session, engine, insert, local
+from models import Base, Item, Session, User, engine, insert, local
 
 
 async def seed():
@@ -21,11 +24,30 @@ async def seed():
         }
         if updated != row.data:
             row.data = updated
+        spreads = await db.get(Item, "spreads", with_for_update=True)
+        spreads.data = catalog["spreads"]
         plans = await db.get(Item, "plans", with_for_update=True)
-        plans.data = {
-            name: {**catalog["plans"].get(name, {}), **plans.data.get(name, {})}
-            for name in (catalog["plans"] | plans.data)
-        }
+        # Migrate once; later restarts must preserve the owner's edits.
+        if "UNLIMITED" not in plans.data:
+            if not local and await db.scalar(
+                select(User.id)
+                .where(User.plan != "FREE", User.expires > datetime.now(UTC))
+                .limit(1)
+            ):
+                raise RuntimeError(
+                    "Active legacy subscriptions: reconcile paid terms before changing the catalog."
+                )
+            plans.data = {
+                code: {
+                    **values,
+                    **(
+                        {"stars": plans.data[code]["stars"]}
+                        if "stars" in plans.data.get(code, {})
+                        else {}
+                    ),
+                }
+                for code, values in catalog["plans"].items()
+            }
         # The spending meter is shared by all API and bot processes. Never reset on deploy.
         await db.execute(
             insert(Item).values(name="gpt_budget", data={}).on_conflict_do_nothing()

@@ -124,8 +124,10 @@ def production():
         raise SystemExit(
             "Check AI_KEY, AI_MODEL and AI_URL (official OpenAI endpoint only)"
         )
-    if "DAY" in settings.stars and not settings.ai_key:
-        raise SystemExit("DAY requires AI_KEY. Otherwise remove DAY from STARS.")
+    if "UNLIMITED" in settings.stars and not settings.ai_key:
+        raise SystemExit(
+            "UNLIMITED requires AI_KEY. Otherwise remove UNLIMITED from STARS."
+        )
     if gateway.configured():
         print(
             f"GPT: {settings.ai_model}; conservative reservation: ${gateway.price(settings.ai_model) / 1e9:.7f}."

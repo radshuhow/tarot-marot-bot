@@ -16,7 +16,7 @@ from catalog import PLAN_DAYS, catalog
 from models import Event, User, local
 from personal import LANGUAGES
 
-PLANS = ("FREE", *PLAN_DAYS)
+PLANS = ("FREE", *PLAN_DAYS, "DAY")  # include historical day-pass receipts
 REVIEWS = ("payment_review", "refund_review")
 UNRESOLVED = and_(
     Event.kind.in_(REVIEWS),
@@ -248,9 +248,7 @@ async def analytics(db, start: date | None, end: date | None):
         await db.execute(
             select(
                 func.count(),
-                func.count().filter(
-                    User.plan.in_(("BASIC", "PREMIUM", "VIP")), User.expires > now
-                ),
+                func.count().filter(User.plan.in_(PLAN_DAYS), User.expires > now),
                 func.count().filter(User.plan == "DAY", User.expires > now),
                 func.count().filter(User.joined < until),
             ).select_from(User)

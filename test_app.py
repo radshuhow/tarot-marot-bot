@@ -41,7 +41,7 @@ async def test_flow(monkeypatch):
         try:
             assert (await c.get("/api/admin")).status_code == 403
 
-            def draw(spread="Одна карта", picks=[0], key=None):
+            def draw(spread="Три карты", picks=(0, 1, 2), key=None):
                 return c.post(
                     "/api/read",
                     json=dict(spread=spread, picks=picks, key=key or str(uuid.uuid4())),
@@ -51,8 +51,20 @@ async def test_flow(monkeypatch):
             monkeypatch.setattr(api.settings, "mode", "test")
             assert (await c.get("/api/me")).json()["left"] == 3
             assert (await draw("Три карты", [1, 1, 2])).status_code == 422
-            assert (await draw("Неделя", list(range(7)))).status_code == 403
-            assert (await draw("Карта дня")).json() == (await draw("Карта дня")).json()
+            for old, count in (
+                ("Неделя", 7),
+                ("Одна карта", 1),
+                ("Да или нет", 1),
+                ("Отношения", 5),
+                ("Пять карт", 5),
+                ("Совместимость", 0),
+            ):
+                assert (await draw(old, list(range(count)))).status_code == 422
+            daily = await draw("Карта дня", [0])
+            assert (
+                daily.is_success
+                and daily.json() == (await draw("Карта дня", [1])).json()
+            )
             key = str(uuid.uuid4())
             a, b = await asyncio.gather(draw(key=key), draw(key=key))
             assert a.json() == b.json()

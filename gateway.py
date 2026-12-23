@@ -22,6 +22,7 @@ FACTS = {
     "Число имени",
     "Освещённость Луны",
     "Полнолуние (UTC)",
+    "Полнолуние",
     "Солнце",
     "Луна",
     "Венера",
@@ -142,7 +143,7 @@ def prepare(profile, reading, mode, followup=""):
     content = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
     # Byte-level tokens cannot outnumber UTF-8 bytes. Leave space for API framing.
     if len(content) > MAX_INPUT - 1024:
-        raise ValueError("Сократите вопрос. Запрос в GPT не отправлен.")
+        raise ValueError("Сократите вопрос. Запрос Медиуму не отправлен.")
     if "\x00" in data["question"] or "\x00" in followup:
         raise ValueError("Проверьте текст вопроса.")
     return content

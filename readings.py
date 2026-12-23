@@ -25,7 +25,7 @@ def from_book(result):
         card = cards[0]
         meaning, advice = BOOK["daily"][card["name"]]
         finish(
-            result, "book", [("Значение карты дня", meaning), ("Совет на день", advice)]
+            result, "book", [("Карта дня", meaning), ("Совет на день", advice)]
         )
         return True
     entry = QUESTIONS.get(result["question"])
