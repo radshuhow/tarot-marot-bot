@@ -154,7 +154,15 @@ async def user_list(
     q: str = Query("", max_length=64),
     plan: str = "",
 ):
-    return await reports.users(op.db, op.allows("billing"), page, q, plan)
+    result = await reports.users(op.db, op.allows("billing"), page, q, plan)
+    term = q.strip().removeprefix("@")
+    if result["total"] == 0 and term and not term.isdigit():
+        uid = await reports.find_user(op.db, term)
+        if uid:
+            return await reports.users(
+                op.db, op.allows("billing"), page, str(uid), plan
+            )
+    return result
 
 
 async def existing_user(db, uid, lock=False):

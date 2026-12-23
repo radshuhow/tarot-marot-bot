@@ -113,13 +113,19 @@ async def free_limit(db):
     return (await db.get(Item, "plans")).data["FREE"]["limit"]
 
 
+async def touch(db, uid, telegram_user=None):
+    user = await account(db, uid)
+    if telegram_user is not None:
+        remember_username(user, telegram_user)
+    return user
+
+
 @dp.message(CommandStart(), F.chat.type == ChatType.PRIVATE)
 async def welcome(m):
     global welcome_file_id
     async with Session.begin() as db:
-        u = await account(db, m.from_user.id)
+        u = await touch(db, m.from_user.id, m.from_user)
         begin(u, m.from_user)
-        remember_username(u, m.from_user)
         intro = u.profile.get("_setup", {}).get("stage") == "intro"
         if u.source is None:
             u.source = m.text.partition(" ")[2][:64]
@@ -143,15 +149,15 @@ async def welcome(m):
 @dp.message(Command("profile"), F.chat.type == ChatType.PRIVATE)
 async def setup_profile(m):
     async with Session.begin() as db:
-        u = await account(db, m.from_user.id)
+        u = await touch(db, m.from_user.id, m.from_user)
         begin(u, m.from_user, edit=True)
         text, keyboard = interview_message(u, await free_limit(db))
     await m.answer(text, reply_markup=keyboard)
 
 
-async def disable_reminders(uid):
+async def disable_reminders(uid, telegram_user=None):
     async with Session.begin() as db:
-        u = await account(db, uid)
+        u = await touch(db, uid, telegram_user)
         state = dict(u.profile.get("_setup", {}))
         if state.get("token"):
             state["draft"] = {**state["draft"], "notifications": False}
@@ -161,7 +167,7 @@ async def disable_reminders(uid):
 
 @dp.message(Command("stop"), F.chat.type == ChatType.PRIVATE)
 async def stop_reminders(m):
-    await disable_reminders(m.from_user.id)
+    await disable_reminders(m.from_user.id, m.from_user)
     await m.answer(
         "Напоминания выключены.", reply_markup=web_markup("Открыть профиль", "profile")
     )
@@ -169,7 +175,7 @@ async def stop_reminders(m):
 
 @dp.callback_query(F.data == "reminders:off", F.message.chat.type == ChatType.PRIVATE)
 async def unsubscribe(q):
-    await disable_reminders(q.from_user.id)
+    await disable_reminders(q.from_user.id, q.from_user)
     await q.answer("Напоминания выключены")
     try:
         await q.message.edit_reply_markup(
@@ -187,7 +193,7 @@ async def unsubscribe(q):
 @dp.callback_query(F.data.startswith("ob:"), F.message.chat.type == ChatType.PRIVATE)
 async def answer_button(q):
     async with Session.begin() as db:
-        u = await account(db, q.from_user.id)
+        u = await touch(db, q.from_user.id, q.from_user)
         step = prompt(u.profile)
         token, _, action = q.data.removeprefix("ob:").partition(":")
         error = None
@@ -246,7 +252,7 @@ async def support(m):
         )
         return
     async with Session.begin() as db:
-        await account(db, m.from_user.id)
+        await touch(db, m.from_user.id, m.from_user)
         event = Event(uid=m.from_user.id, kind="support", data={"text": text})
         db.add(event)
         await db.flush()
@@ -259,7 +265,7 @@ async def support(m):
 @dp.message(Command("plans"), F.chat.type == ChatType.PRIVATE)
 async def show_plans(m):
     async with Session.begin() as db:
-        user = await account(db, m.from_user.id)
+        user = await touch(db, m.from_user.id, m.from_user)
         plans = (await db.get(Item, "plans")).data
         ready = await gpt.ready(db)
         choices = await offers(db, user, plans, ready)
@@ -392,7 +398,7 @@ async def invoice_for(db, uid, payment):
 @dp.pre_checkout_query()
 async def checkout(q):
     async with Session.begin() as db:
-        user = await account(db, q.from_user.id)
+        user = await touch(db, q.from_user.id, q.from_user)
         invoice = await invoice_for(db, q.from_user.id, q)
         if invoice and invoice.data.get("plan") == "GPT_CREDIT":
             ok = bool(
@@ -450,7 +456,7 @@ async def paid(m):
     p = m.successful_payment
     uid = m.from_user.id
     async with Session.begin() as db:
-        u = await account(db, uid)
+        u = await touch(db, uid, m.from_user)
         key = "stars:" + p.telegram_payment_charge_id
         if await db.scalar(select(Event).filter_by(key=key)):
             return
@@ -537,7 +543,7 @@ async def refunded(m):
     key = "stars:" + payment.telegram_payment_charge_id
     uid = m.chat.id
     async with Session.begin() as db:
-        u = await account(db, uid)
+        u = await touch(db, uid, m.from_user)
         if await db.scalar(select(Event.id).filter_by(key="refund:" + key)):
             return
         original = await db.scalar(
@@ -585,7 +591,7 @@ async def refunded(m):
 async def ask_gpt(m):
     question = m.text.partition(" ")[2].strip()
     async with Session.begin() as db:
-        user = await account(db, m.from_user.id)
+        user = await touch(db, m.from_user.id, m.from_user)
         access = await gpt.status(db, user)
     rows = [
         [
@@ -719,7 +725,7 @@ async def answer_text(m):
         )
         return
     async with Session.begin() as db:
-        user = await account(db, m.from_user.id)
+        user = await touch(db, m.from_user.id, m.from_user)
         step = prompt(user.profile)
         if m.message_id <= user.profile.get("_last_input", 0):
             return

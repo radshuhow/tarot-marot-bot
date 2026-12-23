@@ -272,6 +272,28 @@
   line-height: 1.2;
   font-weight: 640;
 }
+.user-lookup {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--desk-edge);
+}
+.user-lookup .desk-tools {
+  margin: 0;
+  gap: 8px;
+}
+.user-lookup .desk-tools label {
+  flex: 1 1 150px;
+}
+.user-matches {
+  display: grid;
+  gap: 4px;
+  margin-top: 10px;
+  text-align: left;
+}
+.user-matches .desk-text {
+  justify-content: flex-start;
+  padding: 4px 0;
+}
 .desk-metrics button[aria-pressed="true"] {
   background:
     radial-gradient(ellipse at 0 0, #f1b35f24, transparent 85%),

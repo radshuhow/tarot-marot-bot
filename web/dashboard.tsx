@@ -12,6 +12,7 @@ import {
   Desk,
   Facts,
   Loading,
+  Page,
   number,
   params,
   rate,
@@ -217,6 +218,70 @@ function Breakdown({
   );
 }
 
+interface FoundUser {
+  uid: number;
+  name: string;
+  username: string;
+}
+
+function UserMatches({ q, desk }: { q: string; desk: Desk }) {
+  const result = useStaff<Page<FoundUser>>("users?" + params({ q }));
+  if (!result.data || result.error) return <Loading query={result} />;
+  if (!result.data.items.length)
+    return <small>Пользователь не найден. Он должен был открыть бота.</small>;
+  return (
+    <div className="user-matches">
+      {result.data.items.slice(0, 5).map((u) => (
+        <button
+          key={u.uid}
+          className="desk-text"
+          onClick={() => desk.go({ area: "users", uid: u.uid })}
+        >
+          {u.name || u.username || `ID ${u.uid}`}
+          {u.username ? ` · @${u.username}` : ""}
+        </button>
+      ))}
+      {result.data.total > 5 && (
+        <button
+          className="desk-text"
+          onClick={() => desk.go({ area: "users" })}
+        >
+          Ещё {result.data.total - 5} · открыть список
+        </button>
+      )}
+    </div>
+  );
+}
+
+function UserLookup({ desk }: { desk: Desk }) {
+  const [draft, setDraft] = useState("");
+  const [q, setQ] = useState("");
+  return (
+    <div className="user-lookup">
+      <form
+        className="desk-tools"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setQ(draft.trim());
+        }}
+      >
+        <label className="desk-grow">
+          Найти пользователя
+          <input
+            type="search"
+            maxLength={64}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder="Telegram ID, @username или имя"
+          />
+        </label>
+        <button className="secondary">Найти</button>
+      </form>
+      {q && <UserMatches q={q} desk={desk} />}
+    </div>
+  );
+}
+
 function Summary({ data, desk }: { data: Report; desk: Desk }) {
   const [metric, select] = useState<Metric>("net");
   const [payout, set] = useState("");
@@ -280,6 +345,7 @@ function Summary({ data, desk }: { data: Report; desk: Desk }) {
             ))}
           </div>
           <small>Активные до сегодня включительно</small>
+          {desk.me.permissions.includes("users") && <UserLookup desk={desk} />}
         </div>
       </div>
       <div className="dash-panels">

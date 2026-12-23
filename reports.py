@@ -1,6 +1,7 @@
 """Read-only operational reports. Money is integer XTR; provider estimates are USD."""
 
 import csv
+import difflib
 import io
 import time
 from collections import Counter
@@ -450,6 +451,38 @@ async def users(db, billing, page, q, plan):
         total,
         page,
     )
+
+
+def _similar(term, value):
+    term = "".join(ch for ch in (term or "").lower() if ch.isalnum())
+    value = "".join(ch for ch in (value or "").lower() if ch.isalnum())
+    if not term or not value:
+        return 0.0
+    if term in value or value in term:
+        return 1.0
+    return difflib.SequenceMatcher(None, term, value).ratio()
+
+
+async def find_user(db, term):
+    """Best-effort lookup for misspelled or partially remembered usernames."""
+    term = term.strip().removeprefix("@").strip()
+    if len(term) < 4 or term.isdigit():
+        return None
+    rows = (
+        await db.execute(
+            select(
+                User.id,
+                User.profile["_username"].as_string(),
+                User.profile["name"].as_string(),
+            )
+        )
+    ).all()
+    best, score = None, 0.0
+    for uid, username, name in rows:
+        match = max(_similar(term, username), _similar(term, name))
+        if match > score:
+            best, score = uid, match
+    return best if score >= 0.8 else None
 
 
 class LedgerFilter:

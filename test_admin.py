@@ -16,6 +16,7 @@ import pytest_asyncio
 from sqlalchemy import select
 
 import api
+import admin
 import bot
 from models import Event, Item, Session, User, engine, settings
 from seed import seed
@@ -168,6 +169,16 @@ async def test_role_sections_and_profile_privacy(staff, role, permitted):
     )
     assert (await c.post("/api/admin/track", json={"subid": "test"})).status_code == 403
     assert (await c.put("/api/admin/gpt", json={"paused": True})).status_code == 403
+
+
+async def test_user_search_tolerates_username_typos(staff):
+    c, login, owner, _, customer = staff
+    login(owner)
+    async with Session.begin() as db:
+        user = await db.get(User, customer)
+        user.profile = {**user.profile, "_username": "FineGuuy"}
+    result = (await c.get("/api/admin/users", params={"q": "@FineGuGuy"})).json()
+    assert result["total"] == 1 and result["items"][0]["uid"] == customer
 
 
 async def test_support_form_is_private_and_retry_safe(staff):

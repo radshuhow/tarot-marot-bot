@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -321,8 +321,16 @@ function CustomerCard({
 export function Customers({ desk, uid }: { desk: Desk; uid?: number }) {
   const [selected, open] = useState(uid);
   const [filter, set] = useState({ q: "", plan: "", page: 1 });
+  const [query, setQuery] = useState("");
   const result = useStaff<Page<Customer>>("users?" + params(filter));
   const money = desk.me.permissions.includes("billing");
+  useEffect(() => {
+    const timer = setTimeout(
+      () => set((prev) => ({ ...prev, q: query.trim(), page: 1 })),
+      350,
+    );
+    return () => clearTimeout(timer);
+  }, [query]);
   if (selected)
     return (
       <CustomerCard desk={desk} uid={selected} back={() => open(undefined)} />
@@ -334,6 +342,7 @@ export function Customers({ desk, uid }: { desk: Desk; uid?: number }) {
         onSubmit={(e) => {
           e.preventDefault();
           const f = new FormData(e.currentTarget);
+          setQuery(String(f.get("q")).trim());
           set({
             q: String(f.get("q")).trim(),
             plan: String(f.get("plan")),
@@ -347,7 +356,8 @@ export function Customers({ desk, uid }: { desk: Desk; uid?: number }) {
             type="search"
             name="q"
             maxLength={64}
-            defaultValue={filter.q}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
             placeholder="Telegram ID, @username или имя"
           />
         </label>
@@ -359,7 +369,10 @@ export function Customers({ desk, uid }: { desk: Desk; uid?: number }) {
         <button
           type="reset"
           className="desk-text"
-          onClick={() => set({ q: "", plan: "", page: 1 })}
+          onClick={() => {
+            setQuery("");
+            set({ q: "", plan: "", page: 1 });
+          }}
         >
           Сбросить
         </button>
