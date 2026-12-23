@@ -91,7 +91,7 @@ export interface Account {
   today: string;
   left: number;
   funds: { plan: number; bonus: number; purchased: number };
-  bonus_claimed: boolean;
+  unlimited: boolean;
   history: Reading[];
   daily: Record<string, Reading>;
   favorites: number[];

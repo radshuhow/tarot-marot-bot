@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpen, ChevronRight, Feather, Search, X } from "lucide-react";
+import { Feather } from "lucide-react";
 import { Account, Reading, api, dayLabel } from "./client";
 import type { Run } from "./account";
 
@@ -56,7 +56,7 @@ export function Reflection({
     queryFn: () => api<Note>(path),
     retry: false,
   });
-  // Keep unsaved edits in memory when the reader opens a card and comes back.
+  // Preserve drafts while navigating between results.
   const draftKey = ["note-draft", r.reading_id];
   const [draft, setDraft] = useState<Note | undefined>(() =>
     client.getQueryData(draftKey),
@@ -106,8 +106,8 @@ export function Reflection({
             placeholder="Запишите мысль, решение или то, что случилось потом…"
           />
           <small>
-            Найти позже: «История → Заметки». Читать можно бесплатно. Текст не
-            отправляется в GPT и не копируется с результатом.
+            Найти позже: «История → Заметки». Заметка видна только вам и не
+            копируется с результатом.
           </small>
           {draft && draft.text !== data?.text && (
             <div className="draft-state">
@@ -155,13 +155,7 @@ type Week = {
   unique: number;
   recurring: { name: string; id: number; count: number }[];
 };
-export function WeekView({
-  m,
-  learn,
-}: {
-  m: Account;
-  learn: (id: number) => void;
-}) {
+export function WeekView({ m }: { m: Account }) {
   const { data } = useQuery({
     queryKey: ["activity", m.today, m.history[0]?.reading_id],
     queryFn: () => api<Week>("activity"),
@@ -192,9 +186,9 @@ export function WeekView({
         <>
           <small>Что встречалось чаще одного раза</small>
           {data.recurring.map((c) => (
-            <button key={c.id} onClick={() => learn(c.id)}>
-              {c.name} · {c.count}× <ChevronRight />
-            </button>
+            <small key={c.id}>
+              {c.name} · {c.count}×
+            </small>
           ))}
         </>
       )}
@@ -204,121 +198,4 @@ export function WeekView({
 
 export function normalize(s: string) {
   return s.toLowerCase().replaceAll("ё", "е").trim();
-}
-
-type Entry = {
-  id: number;
-  name: string;
-  theme: string;
-  meaning: string;
-  advice: string;
-};
-const suits = ["Старшие", "Жезлы", "Кубки", "Мечи", "Пентакли"];
-const group = (id: number) => (id < 22 ? 0 : 1 + Math.floor((id - 22) / 14));
-
-export function Library({
-  selected,
-  learn,
-}: {
-  selected?: number;
-  learn: (id: number) => void;
-}) {
-  const { data, error, refetch } = useQuery({
-    queryKey: ["library"],
-    queryFn: () => api<Entry[]>("library"),
-    staleTime: Infinity,
-  });
-  const [query, search] = useState("");
-  const [suit, filter] = useState(-1);
-  const entry = data?.find((c) => c.id === selected);
-  if (error)
-    return (
-      <button className="secondary" onClick={() => refetch()}>
-        Не удалось загрузить. Повторить
-      </button>
-    );
-  if (!data) return <div className="skeleton" />;
-  if (entry)
-    return (
-      <article className="study">
-        <img alt={entry.name} src={`/cards/${entry.id}.svg`} />
-        <small>
-          {suits[group(entry.id)]}
-          {entry.id < 22 ? " арканы" : ""}
-        </small>
-        <h2>{entry.name}</h2>
-        <p className="gold">{entry.theme}</p>
-        <div className="insight">
-          <div>
-            <h2>Карта в повседневной жизни</h2>
-            <p>{entry.meaning}</p>
-          </div>
-          <div>
-            <h2>Совет</h2>
-            <p>{entry.advice}</p>
-          </div>
-        </div>
-        <small>Это справочное значение карты, а не новый расклад.</small>
-      </article>
-    );
-  const list = data.filter(
-    (c) =>
-      (suit === -1 || group(c.id) === suit) &&
-      normalize(c.name + " " + c.theme).includes(normalize(query)),
-  );
-  return (
-    <>
-      <p className="muted">78 карт · значения и советы без списания запросов</p>
-      <label className="search">
-        <Search />
-        <input
-          type="search"
-          placeholder="Карта или ключевое слово"
-          aria-label="Поиск карты"
-          value={query}
-          onChange={(e) => search(e.target.value)}
-        />
-        {query && (
-          <button aria-label="Очистить" onClick={() => search("")}>
-            <X />
-          </button>
-        )}
-      </label>
-      <div className="suits">
-        {["Все", ...suits].map((s, i) => (
-          <button
-            key={s}
-            aria-pressed={suit === i - 1}
-            onClick={() => filter(i - 1)}
-          >
-            {s}
-          </button>
-        ))}
-      </div>
-      {!list.length && (
-        <p className="empty">Карт не найдено. Измените масть или запрос.</p>
-      )}
-      <div className="library-grid">
-        {list.map((c) => (
-          <button key={c.id} onClick={() => learn(c.id)}>
-            <img loading="lazy" alt="" src={`/cards/${c.id}.svg`} />
-            {c.name}
-          </button>
-        ))}
-      </div>
-    </>
-  );
-}
-
-export function LibraryLink({ open }: { open: () => void }) {
-  return (
-    <button className="row library-link" onClick={open}>
-      <BookOpen />
-      <span>
-        <strong>Библиотека карт</strong>
-        <small>Все 78 значений · бесплатно</small>
-      </span>
-      <ChevronRight />
-    </button>
-  );
 }

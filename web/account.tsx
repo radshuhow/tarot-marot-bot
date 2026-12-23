@@ -20,18 +20,16 @@ export function Journal({
   tab,
   toggle,
   show,
-  learn,
 }: {
   m: Account;
   tab: string;
   toggle: (v: string) => void;
   show: (r: Reading) => void;
-  learn: (id: number) => void;
 }) {
   const [query, search] = useState("");
   const favorites = tab === "Избранное";
   const writing = tab === "Заметки";
-  const gpt = tab === "GPT";
+  const gpt = tab === "Медиум";
   const archive = gpt ? "gpt" : "notes";
   const saved = useQuery({
     queryKey: ["saved"],
@@ -72,7 +70,7 @@ export function Journal({
   );
   return (
     <>
-      <WeekView m={m} learn={learn} />
+      <WeekView m={m} />
       <div className="tabs journal-tabs">
         <button
           aria-pressed={tab === "Недавние"}
@@ -106,11 +104,11 @@ export function Journal({
         <button
           aria-pressed={gpt}
           onClick={() => {
-            toggle("GPT");
+            toggle("Медиум");
             search("");
           }}
         >
-          GPT
+          Медиум
         </button>
       </div>
       {!!entries?.length && (
@@ -127,7 +125,7 @@ export function Journal({
       )}
       {gpt && (
         <p className="muted">
-          Сохранённые ответы GPT доступны и после окончания тарифа.
+          Сохранённые ответы Медиума доступны и после окончания тарифа.
         </p>
       )}
       {!favorites && !writing && !gpt && m.plan === "FREE" && (
@@ -149,7 +147,7 @@ export function Journal({
           {query
             ? "Совпадений в загруженных записях нет."
             : gpt
-              ? "Здесь появятся личные расклады и дополнения GPT."
+              ? "Здесь появятся личные расклады и ответы Медиума."
               : writing
                 ? "После расклада оставьте заметку. Здесь можно будет найти её по тексту."
                 : favorites
@@ -171,7 +169,7 @@ export function Journal({
             <span>
               <small>
                 {dayLabel(r.day)} · {r.spread}
-                {(r.source === "ai" || !!r.insights?.length) && " · GPT"}
+                {(r.source === "ai" || !!r.insights?.length) && " · Медиум"}
               </small>
               <strong>
                 {r.question ||
@@ -295,8 +293,8 @@ export function Profile({
         <Star />
         <span>
           <strong>
-            {m.plan} · Обычных: {m.left}
-            {m.gpt.paid && ` · GPT: ${m.gpt.left}`}
+            {m.plan} · {m.unlimited ? "Безлимит" : `Запросов: ${m.left}`}
+            {m.gpt.paid && ` · Медиум: ${m.gpt.left}`}
           </strong>
           <small>Тарифы и остаток запросов</small>
         </span>
@@ -349,7 +347,7 @@ export function Profile({
             max={m.today}
           />
         </label>
-        <small>Используется для гороскопа, нумерологии и совместимости.</small>
+        <small>Используется для гороскопа и нумерологии.</small>
         {(["gender", "status"] as const).map((key) => (
           <label key={key}>
             {key === "gender" ? "Пол" : "Статус отношений"}
@@ -377,22 +375,24 @@ export function Profile({
             ))}
           </select>
         </label>
-        <label>
-          Язык ответов AI
-          <select name="language" defaultValue={p.language || "ru"}>
-            {p.language && !m.profile_options.language[p.language] && (
-              <option value={p.language}>{p.language}</option>
-            )}
-            {Object.entries(m.profile_options.language).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-        </label>
+        {m.unlimited && (
+          <label>
+            Язык ответов Медиума
+            <select name="language" defaultValue={p.language || "ru"}>
+              {p.language && !m.profile_options.language[p.language] && (
+                <option value={p.language}>{p.language}</option>
+              )}
+              {Object.entries(m.profile_options.language).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <div className="fact">
           <span>Часовой пояс</span>
-          {p.zone || timeZone}
+          {(p.zone || timeZone) === "UTC" ? "Гринвич" : p.zone || timeZone}
         </div>
         <label className="toggle">
           <input

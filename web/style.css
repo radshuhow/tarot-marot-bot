@@ -408,7 +408,6 @@ nav button[aria-current]::after {
   margin: 0 0 14px;
 }
 .practice,
-.bonus,
 .row {
   width: 100%;
   justify-content: flex-start;
@@ -425,16 +424,13 @@ nav button[aria-current]::after {
 .practice strong {
   font-size: 18px;
 }
-.practice small,
-.bonus small {
+.practice small {
   font-size: 14px;
 }
 .practice > svg,
 .row > svg:last-child,
 .tag,
-.count,
-.bonus > b,
-.bonus > svg:last-child {
+.count {
   margin-left: auto;
   flex-shrink: 0;
 }
@@ -512,32 +508,6 @@ nav button[aria-current]::after {
 .tag svg {
   width: 13px;
   height: 13px;
-}
-.bonus {
-  background:
-    radial-gradient(circle at 0 100%, #e6a34a25, transparent 55%),
-    linear-gradient(115deg, #251a32, #1e172c);
-  padding: 21px 19px;
-  border-radius: 21px;
-  border: 1px solid #e8c38c44;
-  color: var(--gold);
-  margin-top: 19px;
-}
-.bonus > svg:first-child {
-  width: 29px;
-  height: 29px;
-  color: var(--foil);
-}
-.bonus small {
-  color: #d6c6cd;
-  font-size: 12px;
-}
-.bonus b {
-  font-size: 13px;
-  color: var(--foil);
-}
-.bonus:disabled {
-  opacity: 0.78;
 }
 footer {
   text-align: center;
@@ -739,20 +709,11 @@ footer span::after {
   padding: 0 18px;
   font-size: 14px;
 }
-.slots,
 .faces {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   justify-content: center;
-}
-.slots button {
-  font-size: 12px;
-  color: var(--gold);
-  min-height: 36px;
-  background: #c6adfd14;
-  padding: 7px 9px;
-  border-radius: 10px;
 }
 .note,
 .kicker,
@@ -796,7 +757,7 @@ figure small {
   transform: rotateY(180deg);
 }
 figcaption {
-  font-size: 21px;
+  font-size: clamp(15px, 4.35vw, 21px);
   color: var(--gold);
 }
 .single figure {
@@ -1107,11 +1068,6 @@ input[type="date"] {
   .practice small {
     margin-top: 2px;
   }
-  .bonus {
-    margin-top: 12px;
-    padding: 16px;
-    gap: 12px;
-  }
   .tag {
     font-size: 10px;
     padding: 4px 7px;
@@ -1166,6 +1122,10 @@ input[type="date"] {
   }
 }
 @media (max-width: 370px) {
+  header:has(.balance svg:nth-of-type(2)) .brand {
+    font-size: 22px;
+    gap: 5px;
+  }
   .balance {
     gap: 5px;
     padding-inline: 8px;

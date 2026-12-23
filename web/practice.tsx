@@ -1,11 +1,8 @@
 import React, { useRef, useState } from "react";
 import {
   ArrowRight,
-  Check,
   ChevronLeft,
   ChevronRight,
-  Gift,
-  Heart,
   Layers3,
   LockKeyhole,
   Orbit,
@@ -13,10 +10,8 @@ import {
   Shuffle,
   Sparkles,
   Sun,
-  X,
 } from "lucide-react";
 import { Account, Reading, dayLabel, haptic, requestKey } from "./client";
-import { LibraryLink } from "./diary";
 import { GptConsent, GptLink, gptTitle } from "./gpt";
 import { CardAnswer, GuidedReading } from "./guide";
 
@@ -24,10 +19,9 @@ export const dailyCard = "Карта дня";
 export const horoscope = "Гороскоп";
 export const questions = "Задать вопрос";
 const practices = [
-  [questions, "Выберите тему и расклад", Layers3],
+  [questions, "Выберите тему и вытяните три карты", Layers3],
   [horoscope, "Тема дня и короткий совет", Sun],
   ["Нумерология", "Как применить число дня на практике", Orbit],
-  ["Совместимость", "Что обсудить и как начать разговор", Heart],
 ] as const;
 
 export function locked(m: Account, spread: string) {
@@ -68,27 +62,16 @@ function suggestion(m: Account) {
 export function Home({
   m,
   start,
-  bonus,
   pick,
-  library,
-  revisit,
+  plans,
 }: {
   m: Account;
   start: (s: string) => void;
-  bonus: () => void;
   pick: (q: string) => void;
-  library: () => void;
-  revisit: (reading: Reading) => void;
+  plans: () => void;
 }) {
   const opened = m.daily[dailyCard]?.cards[0];
   const recommended = suggestion(m);
-  const lastPair = m.history.find(
-    (r) =>
-      r.spread === "Совместимость" &&
-      r.guide &&
-      r.day <= m.today &&
-      Date.parse(m.today) - Date.parse(r.day) <= 7 * 86400000,
-  );
   return (
     <>
       {(m.profile.name || m.portrait) && (
@@ -107,7 +90,11 @@ export function Home({
         <div className="hero">
           <div className="sky-art" aria-hidden="true" />
           <div className="date-line">{dayLabel(m.today, true)}</div>
-          <div className="fan" aria-hidden="true">
+          <button
+            className="fan"
+            aria-label="Карта дня"
+            onClick={() => start(dailyCard)}
+          >
             <img src="/back.svg" alt="" />
             <img src="/back.svg" alt="" />
             <img
@@ -118,7 +105,7 @@ export function Home({
             <i />
             <i />
             <i />
-          </div>
+          </button>
           <div className="hero-copy">
             <h1>{dailyCard}</h1>
             <p>
@@ -145,7 +132,7 @@ export function Home({
               <ArrowRight />
             </button>
           )}
-          <h2>Мои практики</h2>
+          <h2>Что вас интересует?</h2>
           <div className="practice-list">
             <GptLink m={m} open={() => start(gptTitle)} />
             {practices.map(([title, subtitle, Icon], i) => {
@@ -161,7 +148,7 @@ export function Home({
                   </span>
                   <span>
                     <strong>
-                      {title === questions ? "Готовые вопросы" : title}
+                      {title === questions ? "Расклад по теме" : title}
                     </strong>
                     <small>
                       {m.daily[title] ? "Перечитать бесплатно" : subtitle}
@@ -177,34 +164,17 @@ export function Home({
                 </button>
               );
             })}
-          </div>
-          {lastPair && (
-            <button className="row revisit" onClick={() => revisit(lastPair)}>
-              <Heart />
+            <button className="practice" onClick={plans}>
+              <span className="emblem">
+                <Sparkles />
+              </span>
               <span>
-                <strong>
-                  {lastPair.day === m.today
-                    ? "Перечитать разбор пары"
-                    : "Как прошёл разговор?"}
-                </strong>
-                <small>{lastPair.sections?.[0]?.title} · бесплатно</small>
+                <strong>Тарифы</strong>
+                <small>Сравнить условия и выбрать подписку</small>
               </span>
               <ChevronRight />
             </button>
-          )}
-          <button className="bonus" disabled={m.bonus_claimed} onClick={bonus}>
-            <Gift />
-            <span>
-              <strong>{m.bonus_claimed ? "Бонус получен" : "Бонус дня"}</strong>
-              <small>
-                {m.bonus_claimed
-                  ? "Следующий — завтра"
-                  : "+1 обычный запрос · без GPT"}
-              </small>
-            </span>
-            {m.bonus_claimed ? <Check /> : <b>Забрать</b>}
-          </button>
-          <LibraryLink open={library} />
+          </div>
         </div>
       </div>
     </>
@@ -289,69 +259,11 @@ export function Questions({
   );
 }
 
-export function Spreads({
-  m,
-  question,
-  gpt,
-  change,
-  choose,
-}: {
-  m: Account;
-  question: string;
-  gpt: boolean;
-  change: (gpt: boolean) => void;
-  choose: (s: string) => void;
-}) {
-  const book = m.book_questions.includes(question);
-  const listed = Object.values(m.questions).some((qs) => qs.includes(question));
-  return (
-    <>
-      <p className="quote">{question}</p>
-      {listed && !book && m.ai && (
-        <div className="tabs">
-          <button aria-pressed={!gpt} onClick={() => change(false)}>
-            Обычный
-          </button>
-          <button aria-pressed={gpt} onClick={() => change(true)}>
-            С GPT
-          </button>
-        </div>
-      )}
-      <p className="muted">
-        {book
-          ? "Авторский ответ по вашему вопросу. Любой размер расклада стоит 1 обычный запрос."
-          : gpt
-            ? `Личный разбор · 1 GPT из ${m.gpt.left}. Обычный запрос не расходуется.`
-            : "Общие значения карт и советы · 1 обычный запрос за весь расклад"}
-      </p>
-      {Object.entries(m.spreads)
-        .filter(([name, slots]) => name !== dailyCard && slots.length)
-        .map(([s, slots]) => (
-          <button className="row" key={s} onClick={() => choose(s)}>
-            <span className="number">{slots.length}</span>
-            <span>
-              <strong>{s}</strong>
-              <small>{slots.join(" · ")}</small>
-            </span>
-            {locked(m, s) ? (
-              <span className="tag">
-                <LockKeyhole size={12} /> Premium
-              </span>
-            ) : (
-              <ChevronRight />
-            )}
-          </button>
-        ))}
-    </>
-  );
-}
-
 export interface Draft {
   question: string;
   spread: string;
   key: string;
   picks: number[];
-  partner: string;
   gpt: boolean;
   consent: boolean;
 }
@@ -365,19 +277,20 @@ export function Deck({
   m: Account;
   draft: Draft;
   update: (v: Draft) => void;
-  submit: () => void;
+  submit: (draw: Draft) => void;
   busy: boolean;
 }) {
-  const { spread, question, picks, partner, consent } = draft;
+  const { spread, question, picks, consent } = draft;
   const positions = m.spreads[spread];
   const n = positions.length;
   const daily = spread === dailyCard || spread === horoscope;
-  const needsPartner = spread === "Совместимость";
   const ai = draft.gpt;
   const [round, shuffle] = useState(0);
   const deck = useRef<HTMLDivElement>(null);
-  function change(changes: Pick<Draft, "picks"> | Pick<Draft, "partner">) {
-    update({ ...draft, ...changes, consent: false, key: requestKey() });
+  function change(changes: Pick<Draft, "picks">) {
+    const next = { ...draft, ...changes, consent: false, key: requestKey() };
+    update(next);
+    if (spread === dailyCard && next.picks.length === 1) submit(next);
   }
   function pick(i: number) {
     haptic();
@@ -449,20 +362,6 @@ export function Deck({
               <ChevronRight />
             </button>
           </div>
-          {n > 1 && (
-            <div className="slots">
-              {positions.map((p, i) => (
-                <button
-                  key={p}
-                  disabled={i >= picks.length}
-                  onClick={() => pick(picks[i])}
-                >
-                  {i + 1}. {p}
-                  {i < picks.length && <X size={14} />}
-                </button>
-              ))}
-            </div>
-          )}
         </>
       ) : (
         <div className="panel">
@@ -471,52 +370,24 @@ export function Deck({
               <Sun className="astro" />
               <h2>{dayLabel(m.today, true)}</h2>
               <p>
-                Тема дня по Луне, пример из жизни и одно действие, которое можно
-                попробовать.
+                На что обратить внимание сегодня? Посмотрите свой гороскоп и
+                совет на день.
                 {!m.profile.birth &&
                   " Для совета по вашему знаку добавьте дату рождения в профиль."}
               </p>
             </>
           ) : (
             <>
-              {needsPartner ? (
-                <Heart className="astro" />
-              ) : (
-                <Orbit className="astro" />
-              )}
-              <h2>
-                {needsPartner
-                  ? "О чём поговорить вдвоём?"
-                  : "Что попробовать сегодня?"}
-              </h2>
+              <Orbit className="astro" />
+              <h2>Что означает ваше число дня?</h2>
               <p>
-                {needsPartner
-                  ? "По двум датам подберём пример из жизни пары, фразу для разговора и задание на двоих. Если уже вводили эти даты, перечитайте результат в истории бесплатно."
-                  : "Свяжем число пути с числом дня. Вы получите пример, небольшой шаг и вопрос для дневника. Значения чисел можно открыть отдельно."}
+                Рассчитаем его по дате рождения и подскажем, на чём
+                сосредоточиться сегодня.
               </p>
               <p>
                 Ваша дата рождения:{" "}
                 {m.profile.birth ? dayLabel(m.profile.birth) : "…"}
               </p>
-              {needsPartner && (
-                <>
-                  <label>
-                    Дата рождения партнёра
-                    <input
-                      type="date"
-                      min="1900-01-01"
-                      max={m.today}
-                      required
-                      value={partner}
-                      onChange={(e) => change({ partner: e.target.value })}
-                    />
-                  </label>
-                  <small>
-                    Используйте дату с согласия партнёра. В истории останутся
-                    только его знак и число, без самой даты.
-                  </small>
-                </>
-              )}
             </>
           )}
         </div>
@@ -527,54 +398,44 @@ export function Deck({
           onChange={(consent) => update({ ...draft, consent })}
         />
       )}
-      <button
-        className="primary full"
-        onClick={submit}
-        disabled={
-          busy ||
-          picks.length !== n ||
-          (needsPartner &&
-            (!partner || partner > m.today || partner < "1900-01-01")) ||
-          (ai && (!consent || !m.ai))
-        }
-      >
-        <Sparkles />
-        {busy
-          ? "Готовим ответ…"
-          : ai
-            ? "Получить разбор · 1 GPT"
-            : n
-              ? "Получить ответ"
-              : "Показать результат"}
-      </button>
+      {(spread !== dailyCard || picks.length > 0) && (
+        <button
+          className="primary full"
+          onClick={() => submit(draft)}
+          disabled={busy || picks.length !== n || (ai && (!consent || !m.ai))}
+        >
+          <Sparkles />
+          {busy
+            ? "Готовим ответ…"
+            : ai
+              ? "Получить разбор · 1 ответ Медиума"
+              : n
+                ? "Получить ответ"
+                : "Показать результат"}
+        </button>
+      )}
       <p className="note">
         {ai
           ? m.ai
-            ? `Осталось запросов GPT: ${m.gpt.left}`
-            : "Сейчас GPT недоступен. Запрос не списан."
+            ? `Осталось ответов Медиума: ${m.gpt.left}`
+            : "Медиум недоступен. Запрос не списан."
           : daily
             ? "Бесплатно · один результат на день"
-            : `1 обычный запрос из ${m.left} · GPT не расходуется`}
+            : m.unlimited
+              ? "Расклады без ограничений"
+              : `1 запрос из ${m.left}`}
       </p>
     </div>
   );
 }
 
-export function Interpretation({
-  m,
-  r,
-  learn,
-}: {
-  m: Account;
-  r: Reading;
-  learn: (id: number) => void;
-}) {
+export function Interpretation({ r }: { r: Reading }) {
   return (
     <article>
       <p className="kicker">
         {dayLabel(r.day)}
         {!r.guide && ` · ${r.spread}`}
-        {r.source === "ai" && " · GPT"}
+        {r.source === "ai" && " · Медиум"}
       </p>
       {r.question && <h2 className="reading-question">{r.question}</h2>}
       {!!r.cards.length && (
@@ -582,20 +443,14 @@ export function Interpretation({
           {r.cards.map((c, i) => (
             <figure key={c.name}>
               {r.cards.length > 1 && <small>{c.position}</small>}
-              <button
-                className="flip"
-                aria-label={`Значение: ${c.name}`}
-                disabled={c.id == null}
-                onClick={() => c.id != null && learn(c.id)}
-                style={{ animationDelay: `${i * 110}ms` }}
-              >
+              <div className="flip" style={{ animationDelay: `${i * 110}ms` }}>
                 <img src="/back.svg" className="reverse" alt="" />
                 <img
                   alt={c.name}
                   style={{ transform: c.reversed ? "rotate(180deg)" : "" }}
                   src={c.id != null ? `/cards/${c.id}.svg` : "/back.svg"}
                 />
-              </button>
+              </div>
               <figcaption>{c.name}</figcaption>
               {(r.cards.length === 1 || !r.sections || r.source === "ai") && (
                 <small>
@@ -607,23 +462,21 @@ export function Interpretation({
           ))}
         </div>
       )}
-      {!!r.cards.length && (
-        <p className="note">
-          Нажмите на карту, чтобы изучить её значение бесплатно
-        </p>
-      )}
-      {r.guide ? <GuidedReading r={r} /> : <CardAnswer m={m} r={r} />}
-      {!r.guide && !r.cards.length && !!Object.keys(r.facts || {}).length && (
-        <details className="panel">
-          <summary>Данные расчёта</summary>
-          {Object.entries(r.facts).map(([k, v]) => (
-            <div className="fact" key={k}>
-              <span>{k}</span>
-              {v}
-            </div>
-          ))}
-        </details>
-      )}
+      {r.guide ? <GuidedReading r={r} /> : <CardAnswer r={r} />}
+      {!r.guide &&
+        r.spread !== horoscope &&
+        !r.cards.length &&
+        !!Object.keys(r.facts || {}).length && (
+          <details className="panel">
+            <summary>Данные расчёта</summary>
+            {Object.entries(r.facts).map(([k, v]) => (
+              <div className="fact" key={k}>
+                <span>{k}</span>
+                {v}
+              </div>
+            ))}
+          </details>
+        )}
     </article>
   );
 }

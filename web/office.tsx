@@ -203,7 +203,7 @@ function Audit() {
     export: "Экспорт платежей",
     plans: "Тарифы",
     questions: "Каталог",
-    gpt: "GPT",
+    gpt: "Медиум",
     tracking: "Ссылки",
   };
   return (
@@ -274,34 +274,32 @@ function Pricing({ desk }: { desk: Desk }) {
           <div className="desk-card price-row" key={key}>
             <div>
               <strong>{key}</strong>
-              <small>
-                {key === "FREE"
-                  ? "в месяц"
-                  : key === "DAY"
-                    ? "за 24 часа"
-                    : "в день"}
-              </small>
+              <small>{key === "FREE" ? "в месяц" : "в день"}</small>
             </div>
             <label>
               Обычные
-              <input
-                type="number"
-                name={key + "-limit"}
-                required
-                min={0}
-                max={1000000}
-                defaultValue={v.limit}
-              />
+              {key === "UNLIMITED" ? (
+                <strong>Безлимит</strong>
+              ) : (
+                <input
+                  type="number"
+                  name={key + "-limit"}
+                  required
+                  min={0}
+                  max={1000000}
+                  defaultValue={v.limit}
+                />
+              )}
             </label>
             <label>
-              GPT
+              Медиум
               <input
                 type="number"
                 name={key + "-gpt"}
                 required
                 min={0}
-                max={key === "FREE" ? 0 : 100}
-                readOnly={key === "FREE"}
+                max={key === "UNLIMITED" ? 100 : 0}
+                readOnly={key !== "UNLIMITED"}
                 defaultValue={v.gpt_limit}
               />
             </label>
@@ -340,7 +338,8 @@ function Pricing({ desk }: { desk: Desk }) {
             .filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(plans[k]))
             .map(([k, v]) => (
               <p key={k}>
-                {k} · Обычные: {v.limit} · GPT: {v.gpt_limit} · {v.rub} ₽{" "}
+                {k} · Обычные: {k === "UNLIMITED" ? "безлимит" : v.limit} ·
+                Медиум: {v.gpt_limit} · {v.rub} ₽{" "}
                 {stars[k] ? `· ${v.stars ?? base_prices[k]} ★` : ""}
               </p>
             ))}
@@ -674,7 +673,7 @@ export default function Office({
                   "gpt",
                   { paused },
                   paused
-                    ? "Новые запросы GPT остановлены"
+                    ? "Запросы Медиуму остановлены"
                     : "Пауза снята. Лимиты продолжают действовать.",
                 )
               }

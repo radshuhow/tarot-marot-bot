@@ -25,7 +25,7 @@ const metrics = {
   active: ["Активные", Activity],
   new: ["Новые", UserRoundPlus],
   readings: ["Результаты", Layers3],
-  gpt: ["Ответы GPT", Sparkles],
+  gpt: ["Ответы Медиума", Sparkles],
 } as const;
 type Metric = keyof typeof metrics;
 type Day = Record<Metric, number> & {
@@ -183,7 +183,7 @@ function Timeline({ daily, metric }: { daily: Day[]; metric: Metric }) {
       </div>
       <small className="chart-caption">
         {current.active} активных · {current.readings} результатов ·{" "}
-        {current.gpt} GPT · {cash(current.net)}
+        {current.gpt} · Медиум · {cash(current.net)}
       </small>
     </div>
   );
@@ -322,8 +322,8 @@ function Summary({ data, desk }: { data: Report; desk: Desk }) {
                 "Покупали повторно",
                 `${t.repeat} · ${rate(t.repeat, t.payers)}`,
               ],
-              ["Расходы GPT с резервами", usd(t.cost)],
-              ["Ошибки GPT", number(t.failures)],
+              ["Расходы на Медиума с резервами", usd(t.cost)],
+              ["Ошибки Медиума", number(t.failures)],
             ]}
           />
         </div>
@@ -348,7 +348,7 @@ function Summary({ data, desk }: { data: Report; desk: Desk }) {
       </div>
       {desk.me.permissions.includes("billing") && (
         <details className="desk-card">
-          <summary>Оценить доход после расходов GPT</summary>
+          <summary>Оценить доход после расходов на Медиума</summary>
           <label>
             Фактическая выплата в $ за 1 000 Stars после комиссий
             <input
@@ -362,10 +362,10 @@ function Summary({ data, desk }: { data: Report; desk: Desk }) {
             <Facts
               rows={[
                 ["Выручка после возвратов", usd(revenue)],
-                ["GPT с резервами", usd(t.cost)],
-                ["После GPT", usd(revenue - t.cost)],
+                ["Медиум с резервами", usd(t.cost)],
+                ["После Медиума", usd(revenue - t.cost)],
                 [
-                  "Маржа после GPT",
+                  "Маржа после Медиума",
                   revenue > 0 ? rate(revenue - t.cost, revenue) : "—",
                 ],
               ]}
@@ -381,8 +381,8 @@ function Summary({ data, desk }: { data: Report; desk: Desk }) {
         <summary>Как считаются показатели</summary>
         <p>
           Время — UTC. Активный пользователь получил новый результат или ответ
-          GPT. Просмотр истории не считается. Разбор одной и той же записи с GPT
-          не увеличивает число раскладов.
+          Медиума. Просмотр истории не считается. Разбор одной и той же записи с
+          Медиумом не увеличивает число раскладов.
         </p>
         <p>
           После возвратов — сумма подтверждённых оплат за вычетом подтверждённых

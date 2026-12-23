@@ -12,7 +12,7 @@ export const sections = {
   support: "Обращения",
   plans: "Тарифы",
   content: "Вопросы",
-  gpt: "Бюджет GPT",
+  gpt: "Бюджет Медиума",
   tracking: "Ссылки",
   team: "Команда",
   audit: "Журнал действий",

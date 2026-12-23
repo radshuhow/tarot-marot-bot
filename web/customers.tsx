@@ -168,7 +168,7 @@ function CreditForm({ user, desk }: { user: Profile; desk: Desk }) {
         </button>
       </div>
       <small>
-        Бонусы не меняют тариф и не дают доступа к платным ответам GPT.
+        Бонусы не меняют тариф и не дают доступа к платным ответам Медиума.
       </small>
     </form>
   );
@@ -216,14 +216,17 @@ function CustomerCard({
                   ["Регистрация", when(u.joined)],
                   ["Последняя практика", when(u.last)],
                   ["Тариф до", when(u.expires)],
-                  ["Результаты / ответы GPT", `${u.readings} / ${u.gpt}`],
-                  ["Остаток по тарифу", number(u.funds.plan)],
+                  ["Результаты / ответы Медиума", `${u.readings} / ${u.gpt}`],
+                  [
+                    "Остаток по тарифу",
+                    u.plan === "UNLIMITED" ? "Безлимит" : number(u.funds.plan),
+                  ],
                   [
                     "Бонусы / купленные",
                     `${u.funds.bonus} / ${u.funds.purchased}`,
                   ],
                   [
-                    "Остаток GPT",
+                    "Остаток Медиума",
                     u.quota.paid
                       ? `${u.quota.left} из ${u.quota.limit}`
                       : "Нет подтверждения",
@@ -261,7 +264,7 @@ function CustomerCard({
                     ["Возвращено", `${number(u.refunds)} ★`],
                     ["Итого", `${number(u.gross - u.refunds)} ★`],
                     ["Операции на сверке", number(u.reviews)],
-                    ["GPT с резервами", usd(u.cost)],
+                    ["Медиум с резервами", usd(u.cost)],
                   ]}
                 />
                 <button
@@ -282,7 +285,7 @@ function CustomerCard({
                   ["Анкета", u.service.setup],
                   ["Часовой пояс", u.service.zone],
                   [
-                    "Язык GPT",
+                    "Язык Медиума",
                     desk.account.profile_options.language[u.service.language] ||
                       "Не задан",
                   ],
@@ -387,7 +390,7 @@ export function Customers({ desk, uid }: { desk: Desk; uid?: number }) {
                 <span className="desk-chip">{u.plan}</span>
                 <span className="usage">
                   {u.readings}
-                  <small>{u.gpt} GPT</small>
+                  <small>{u.gpt} · Медиум</small>
                 </span>
                 {money && (
                   <span className="desk-net">
@@ -641,7 +644,7 @@ export function Billing({ desk, uid }: { desk: Desk; uid?: number }) {
                         Сверьте{" "}
                         {row.kind === "refund_review" ? "возврат" : "оплату"} с
                         квитанцией Telegram. Запись здесь не меняет баланс,
-                        доступ к GPT или статус денег.
+                        доступ к Медиуму или статус денег.
                       </p>
                       <label>
                         Ход сверки
@@ -835,9 +838,9 @@ export function Team({ desk, uid }: { desk: Desk; uid?: number }) {
           </button>
         </form>
         <small>
-          Только владелец назначает роли, меняет тарифы, управляет паузой GPT и
-          видит журнал действий. Сотрудникам не открываются личные расклады и
-          дневники.
+          Только владелец назначает роли, меняет тарифы, управляет паузой
+          Медиума и видит журнал действий. Сотрудникам не открываются личные
+          расклады и дневники.
         </small>
       </div>
       {edit && (

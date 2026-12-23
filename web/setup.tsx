@@ -13,7 +13,9 @@ export function InterviewScreen({ m, step }: { m: Account; step: Interview }) {
   const intro = stage === "intro";
   const review = stage === "review";
   const text = stage === "name" || stage === "birth" || stage === "zone";
-  const [input, edit] = useState(step.current);
+  const [input, edit] = useState(
+    stage === "zone" && step.current === "UTC" ? "Гринвич" : step.current,
+  );
   const percent = (100 * step.index) / (step.total + 1);
   async function send(action: string, value = "") {
     if (sending.current) return;
@@ -77,7 +79,7 @@ export function InterviewScreen({ m, step }: { m: Account; step: Interview }) {
             )}
             <span>
               {intro
-                ? m.brand
+                ? "Аркана"
                 : review
                   ? "Ваш профиль"
                   : `Шаг ${step.index} из ${step.total}`}
@@ -95,7 +97,7 @@ export function InterviewScreen({ m, step }: { m: Account; step: Interview }) {
           {intro && (
             <p className="setup-benefit">
               Карта дня и гороскоп бесплатны. Запросов в месяц на Free:{" "}
-              {m.plans.FREE.limit}. Каждый день можно получить ещё один.
+              {m.plans.FREE.limit}.
             </p>
           )}
           <p>

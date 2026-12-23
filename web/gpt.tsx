@@ -16,7 +16,7 @@ import {
 import type { Run } from "./account";
 import { Account, InsightMode, Reading, api, copy, haptic } from "./client";
 
-export const gptTitle = "Расклад с GPT";
+export const gptTitle = "Медиум";
 
 const starters: Record<string, string> = {
   love: "Как рассказать о своих чувствах и сохранить границы?",
@@ -28,30 +28,24 @@ const starters: Record<string, string> = {
 };
 
 function status(m: Account) {
-  if (m.test) return "В демо нет оплаты и отправки в GPT.";
-  if (!m.gpt.ready) return "GPT сейчас недоступен. Обычные расклады работают.";
-  if (!m.gpt.paid && m.plan !== "FREE")
-    return "Платёж не подтверждён. Не оплачивайте повторно, напишите боту /paysupport.";
-  if (
-    !m.gpt.paid &&
-    !Object.keys(m.stars).some((code) => m.plans[code].gpt_limit)
-  )
-    return "Тарифы с GPT сейчас недоступны. Обычные расклады работают.";
+  if (m.test) return "В демо личные ответы отключены.";
+  if (!m.unlimited)
+    return "Свои вопросы Медиуму доступны только на тарифе Unlimited.";
+  if (!m.gpt.ready)
+    return "Медиум сейчас недоступен. Обычные расклады работают.";
   if (!m.gpt.paid)
-    return "Для GPT нужна оплата в Stars. Бонусы действуют только на обычные расклады.";
+    return "Платёж не подтверждён. Не платите повторно, напишите боту /paysupport.";
   if (m.gpt.busy) return "Предыдущий ответ ещё готовится.";
   if (m.gpt.blocked)
     return "Лимит попыток исчерпан. Помощь в боте: /paysupport.";
-  if (!m.gpt.limit) return "В вашем тарифе нет ответов GPT.";
+  if (!m.gpt.limit) return "Ответы Медиума временно отключены.";
   if (!m.gpt.left)
-    return m.plan === "DAY"
-      ? "Ответы GPT по пропуску использованы."
-      : `Лимит GPT обновится в 00:00 (${m.profile.zone || "UTC"}), если тариф ещё действует.`;
-  return `Осталось ответов GPT: ${m.gpt.left} из ${m.gpt.limit}`;
+    return "Лимит обновится в полночь по вашему часовому поясу, если тариф ещё действует.";
+  return `Осталось ответов Медиума: ${m.gpt.left} из ${m.gpt.limit}`;
 }
 
 export function GptLink({ m, open }: { m: Account; open: () => void }) {
-  if (!m.gpt.ready && !m.gpt.paid && !m.test) return null;
+  if (!m.unlimited) return null;
   return (
     <button className="practice gpt-link" onClick={open}>
       <span className="emblem">
@@ -65,11 +59,7 @@ export function GptLink({ m, open }: { m: Account; open: () => void }) {
             : "Свой вопрос, разбор и первый шаг"}
         </small>
       </span>
-      {m.stars.DAY ? (
-        <span className="tag">{m.stars.DAY} ★</span>
-      ) : (
-        <ChevronRight />
-      )}
+      <ChevronRight />
     </button>
   );
 }
@@ -91,34 +81,19 @@ export function GptConsent({
       <span>
         Разрешаю отправить в OpenAI вопрос и уточнение, карты, тип и день
         расклада, язык, тему и результаты расчёта. Имя и дата рождения из
-        профиля, дата партнёра и заметки не передаются.
+        профиля и заметки не передаются.
       </span>
     </label>
   );
 }
 
 function Access({ m, plans }: { m: Account; plans: () => void }) {
-  const offers = Object.keys(m.stars).filter((k) => m.plans[k].gpt_limit > 0);
-  const higher = offers.some(
-    (k) => m.plan === "DAY" || m.plans[k].gpt_limit > m.gpt.limit,
-  );
   return (
     <>
       <small>{status(m)}</small>
-      {(m.test ||
-        (m.gpt.ready &&
-          !m.gpt.busy &&
-          !m.gpt.blocked &&
-          offers.length > 0 &&
-          (m.plan === "FREE" || (m.gpt.paid && !m.gpt.left && higher)))) && (
+      {!m.unlimited && (
         <button className="secondary full" onClick={plans}>
-          <LockKeyhole />
-          {m.plan === "DAY"
-            ? "Тарифы на 30 дней"
-            : m.gpt.paid
-              ? "Больше ответов в день"
-              : "Тарифы с GPT"}
-          {m.stars.DAY ? ` · 24 часа за ${m.stars.DAY} ★` : ""}
+          <LockKeyhole /> Посмотреть Unlimited
         </button>
       )}
     </>
@@ -166,7 +141,7 @@ export function GptStart({
             <textarea
               value={value}
               onChange={(e) => write(e.target.value)}
-              aria-label="Ваш вопрос GPT"
+              aria-label="Ваш вопрос Медиуму"
               placeholder="Что мне важно понять в этой ситуации?"
               rows={3}
               maxLength={500}
@@ -187,11 +162,11 @@ export function GptStart({
             Object.hasOwn(m.question_aliases, question) ? (
               <p>
                 Этот вопрос есть в авторской колоде. Сначала откроется обычный
-                расклад, а GPT можно добавить отдельно.
+                расклад, а Медиуму можно будет задать уточняющий вопрос.
               </p>
             ) : null}
             <button type="submit" disabled={!question} className="primary full">
-              Выбрать расклад <ArrowRight />
+              Выбрать три карты <ArrowRight />
             </button>
             <small className="note">
               Отправка только после выбора карт и подтверждения.
@@ -216,7 +191,7 @@ export function GptStart({
       <button className="row" onClick={history}>
         <History />
         <span>
-          <strong>Мои ответы GPT</strong>
+          <strong>Мои ответы Медиума</strong>
           <small>Открываются без повторного списания</small>
         </span>
         <ChevronRight />
@@ -229,7 +204,7 @@ const modes = {
   synthesis: {
     title: "Смысл",
     icon: Orbit,
-    hint: "GPT свяжет детали и покажет другой взгляд на ту же ситуацию.",
+    hint: "Медиум свяжет детали и покажет другой взгляд на ту же ситуацию.",
   },
   steps: {
     title: "Три шага",
@@ -272,11 +247,9 @@ export function Insights({
       : "Что из этого я могу проверить на практике уже на этой неделе?");
   const canSuggest = !answers.some((a) => a.followup === starter);
   const context =
-    reading.spread === "Совместимость"
-      ? "Опишите, о чём вы спорите. GPT поможет подобрать слова для вашей ситуации, не пытаясь угадать мысли партнёра."
-      : reading.cards.length > 0
-        ? "Добавьте свои обстоятельства. GPT разберёт их по тем же картам, без нового расклада."
-        : "Расскажите, к какому делу хотите применить совет. GPT предложит шаги по этому же расчёту.";
+    reading.cards.length > 0
+      ? "Добавьте свои обстоятельства. Медиум разберёт их по тем же картам, без нового расклада."
+      : "Расскажите, к какому делу хотите применить совет. Медиум предложит шаги по этому же расчёту.";
   const followup =
     mode === "clarify" ? question.trim().replace(/\s+/g, " ") : "";
   const same =
@@ -289,7 +262,7 @@ export function Insights({
     (k) =>
       answers.filter((a) => a.mode === k).length < (k === "clarify" ? 3 : 1),
   );
-  if (!answers.length && !m.test && !m.gpt.paid && !m.gpt.ready) return null;
+  if (!answers.length && !m.unlimited) return null;
   function send() {
     if (!mode || !consent || same || !m.ai || waiting) return;
     run(async () => {
@@ -322,7 +295,7 @@ export function Insights({
     <div className="panel oracle-extra">
       <h2>
         <WandSparkles />
-        {answers.length ? "Сохранено · GPT" : "Разбор с GPT"}
+        {answers.length ? "Сохранено · Медиум" : "Разбор с Медиумом"}
       </h2>
       {!answers.length && <p>{context}</p>}
       {answers.map((a, i) => (
@@ -358,7 +331,8 @@ export function Insights({
           </button>
         </details>
       ))}
-      {!!available.length &&
+      {m.unlimited &&
+        !!available.length &&
         (m.ai ? (
           <>
             <small className="gold">
@@ -432,7 +406,9 @@ export function Insights({
                       }
                     >
                       <Sparkles />
-                      {waiting ? "Готовим разбор…" : "Отправить · 1 GPT"}
+                      {waiting
+                        ? "Готовим разбор…"
+                        : "Отправить · 1 ответ Медиума"}
                     </button>
                   </>
                 )}
@@ -443,11 +419,11 @@ export function Insights({
           <>
             {!answers.length && (
               <details className="oracle-answer">
-                <summary>Пример уточнения · 1 ответ GPT</summary>
+                <summary>Пример уточнения · 1 ответ Медиума</summary>
                 <p>{starter}</p>
                 <small>
                   Вместо уточнения можно выбрать общий смысл или план из трёх
-                  шагов. Каждый вариант — один ответ GPT.
+                  шагов. Каждый вариант — один ответ Медиума.
                 </small>
               </details>
             )}
@@ -490,7 +466,7 @@ export function Meter({
     <div className="panel gpt-meter">
       <h2>
         <Orbit />
-        Бюджет GPT
+        Бюджет Медиума
       </h2>
       <small>
         {data.model} ·{" "}
@@ -529,7 +505,9 @@ export function Meter({
       </div>
       {data.last_error && <small>Последняя ошибка: {data.last_error}</small>}
       <button className="secondary full" onClick={() => change(!data.paused)}>
-        {data.paused ? "Снять паузу GPT" : "Остановить новые запросы GPT"}
+        {data.paused
+          ? "Возобновить работу Медиума"
+          : "Остановить запросы Медиуму"}
       </button>
     </div>
   );

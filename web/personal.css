@@ -191,8 +191,7 @@
 }
 .hello,
 .suggest,
-.week-days,
-.suits {
+.week-days {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -246,9 +245,6 @@
     align-self: start;
   }
 }
-.practices .library-link {
-  margin: 12px 0 0;
-}
 .reflection h2 {
   color: var(--gold);
   margin-top: 2px;
@@ -292,7 +288,7 @@
   border-color: var(--lilac);
   color: var(--gold);
 }
-.week button {
+.week > small + small {
   color: var(--gold);
   padding: 0 6px;
 }
@@ -302,62 +298,6 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
   overflow-wrap: anywhere;
-}
-.suits {
-  flex-wrap: wrap;
-  justify-content: start;
-  margin: 16px 0;
-  gap: 6px;
-}
-.suits button {
-  padding: 7px 11px;
-  min-height: 38px;
-  border: 1px solid var(--line);
-  border-radius: 24px;
-  font-size: 13px;
-}
-.suits button[aria-pressed="true"] {
-  background: #543580;
-  color: var(--gold);
-  border-color: var(--lilac);
-}
-.library-grid {
-  display: grid;
-  grid-template-columns: repeat(
-    auto-fill,
-    minmax(clamp(72px, 22vw, 112px), 1fr)
-  );
-  gap: 20px 14px;
-}
-.library-grid button {
-  flex-direction: column;
-  justify-content: start;
-  font: 600 19px/1.1 var(--serif);
-  color: var(--gold);
-  overflow-wrap: anywhere;
-}
-.library-grid img,
-.study img {
-  width: 100%;
-  aspect-ratio: 3/5;
-  object-fit: contain;
-}
-.study {
-  text-align: center;
-}
-.study img {
-  max-width: 160px;
-  filter: drop-shadow(0 10px 30px #9f69d34d);
-  margin-bottom: 12px;
-}
-.study h2 {
-  color: var(--gold);
-}
-.study .insight {
-  text-align: left;
-}
-button.flip {
-  display: block;
 }
 @media (max-width: 480px) {
   .tabs button {

@@ -9,7 +9,7 @@ import {
   Orbit,
   Sun,
 } from "lucide-react";
-import { Account, GuideExample, Reading, copy, haptic } from "./client";
+import { GuideExample, Reading, copy, haptic } from "./client";
 
 function Pair({ facts, guide }: GuideExample) {
   const voices = guide?.voices;
@@ -133,37 +133,27 @@ export function GuidedReading({
           ),
         )}
       </div>
-      <small className="guide-note">
-        {match
-          ? "Роли могут быть и обратными. Даты не определяют чувства или будущее пары."
-          : "Символическая подсказка для размышления, не предсказание."}
-      </small>
-      <details className="guide-basis">
-        <summary>
-          Почему именно эта тема?
-          <ChevronDown />
-        </summary>
-        {r.guide.basis.map(({ title, text }) => (
-          <div key={title}>
-            <strong>{title}</strong>
-            <p>{text}</p>
-          </div>
-        ))}
-        {sky && (
-          <details>
-            <summary>
-              Положение планет и Луны
-              <ChevronDown />
-            </summary>
-            {Object.entries(r.facts).map(([key, value]) => (
-              <div className="fact" key={key}>
-                <span>{key}</span>
-                {value}
-              </div>
-            ))}
-          </details>
-        )}
-      </details>
+      {!sky && (
+        <small className="guide-note">
+          {match
+            ? "Роли могут быть и обратными. Даты не определяют чувства или будущее пары."
+            : "Символическая подсказка для размышления, не предсказание."}
+        </small>
+      )}
+      {!sky && (
+        <details className="guide-basis">
+          <summary>
+            Почему именно эта тема?
+            <ChevronDown />
+          </summary>
+          {r.guide.basis.map(({ title, text }) => (
+            <div key={title}>
+              <strong>{title}</strong>
+              <p>{text}</p>
+            </div>
+          ))}
+        </details>
+      )}
       {r.original && (
         <details className="guide-basis">
           <summary>
@@ -177,44 +167,7 @@ export function GuidedReading({
   );
 }
 
-const lenses: Record<string, string> = {
-  "Три карты":
-    "Начните с настоящего. Первая карта — что могло повлиять на ситуацию, третья — один из возможных вариантов развития.",
-  "Пять карт":
-    "Сначала посмотрите на совет. Затем сравните его с препятствием: что может помешать сделать этот шаг?",
-  Отношения:
-    "Начните с сильной стороны пары. Подумайте, как она может помочь в сложном разговоре. Чувства другого человека лучше уточнить у него.",
-  Неделя:
-    "Выберите по одной идее на каждый день. Вечером сравните её с тем, что произошло на самом деле.",
-};
-
-const steps: Record<string, string> = {
-  love: "Вспомните последний разговор. Что человек сказал прямо, а что вы додумали? Задайте один вопрос об этом без упрёка.",
-  ex: "Запишите, чего вам не хватает сейчас: конкретного человека, близости или привычного уклада. От этого зависит, какой шаг поможет именно вам.",
-  money:
-    "Сверьте одну идею из расклада с цифрами: сколько времени и денег она потребует? Не принимайте финансовых решений только по картам.",
-  work: "Вспомните один пример за последнюю неделю, который подтверждает эту версию, и один, который ей противоречит. Что стоит уточнить у коллег?",
-  future:
-    "Выберите одну вещь, на которую можете повлиять. Что можно подготовить сегодня при любом исходе?",
-  self: "Вспомните случай, когда вы уже справлялись с похожей ситуацией. Какой навык можно применить ещё раз?",
-  "Окружение и тайны":
-    "Карты не раскрывают чужие намерения. Отделите поступок, который вы видели сами, от предположений о его причине.",
-  "Кармические отношения и духовность":
-    "Вспомните два похожих эпизода. Какой момент повторяется и где вы могли бы в следующий раз поступить иначе?",
-};
-
-function nextStep(m: Account, r: Reading) {
-  const group = Object.keys(m.questions).find((name) =>
-    m.questions[name].includes(r.question),
-  );
-  const focus = Object.keys(m.focuses).find((key) => m.focuses[key] === group);
-  return (
-    steps[focus || group || ""] ||
-    "Выберите одну мысль, которая подходит к вашему вопросу. Через день проверьте её на конкретном примере и запишите, что заметили."
-  );
-}
-
-export function CardAnswer({ m, r }: { m: Account; r: Reading }) {
+export function CardAnswer({ r }: { r: Reading }) {
   if (!r.sections?.length)
     return (
       <div className="insight">
@@ -224,29 +177,14 @@ export function CardAnswer({ m, r }: { m: Account; r: Reading }) {
   const daily = r.spread === "Карта дня";
   const generated = r.source === "ai";
   const many = !generated && r.cards.length > 1;
-  const focus = Math.max(
-    0,
-    r.cards.findIndex((card) =>
-      ["Настоящее", "Совет", "Сила"].includes(card.position),
-    ),
-  );
   const entries = many ? r.sections.slice(0, r.cards.length) : r.sections;
   const pairs = many ? r.sections.slice(r.cards.length) : [];
   return (
     <>
-      {!generated && !daily && (
-        <p className="reading-lens">
-          {r.source === "book"
-            ? "Это авторская трактовка по вашему вопросу."
-            : "Это общие значения карт. Сопоставьте их со своим вопросом."}{" "}
-          {lenses[r.spread] ||
-            "Сверьте подсказку с тем, что вы знаете наверняка."}
-        </p>
-      )}
       <div className={many ? "panel position-list" : "insight card-story"}>
         {entries.map(({ title, text }, i) =>
           many ? (
-            <details key={i} open={i === focus}>
+            <details key={i} open>
               <summary>
                 <span>
                   <small>{title}</small>
@@ -260,7 +198,7 @@ export function CardAnswer({ m, r }: { m: Account; r: Reading }) {
             <div key={i}>
               <h2>
                 {title === "Совет на день" && <Moon />}
-                {title}
+                {daily && i === 0 ? "Карта дня" : title}
               </h2>
               <p>{text}</p>
             </div>
@@ -276,15 +214,6 @@ export function CardAnswer({ m, r }: { m: Account; r: Reading }) {
               <p>{text}</p>
             </div>
           ))}
-        </div>
-      )}
-      {!generated && !daily && (
-        <div className="guide-step reading-step">
-          <strong>
-            <Footprints />
-            Что можно сделать сейчас
-          </strong>
-          <p>{nextStep(m, r)}</p>
         </div>
       )}
     </>

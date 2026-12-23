@@ -31,7 +31,7 @@ import {
 import { Journal, Profile } from "./account";
 import { PlanGoal, Plans } from "./plans";
 import { InterviewScreen } from "./setup";
-import { Library, Reflection } from "./diary";
+import { Reflection } from "./diary";
 import { GptStart, Insights, gptTitle } from "./gpt";
 import {
   Deck,
@@ -39,8 +39,8 @@ import {
   Home,
   Interpretation,
   Questions,
-  Spreads,
   dailyCard,
+  horoscope,
   locked,
   questions,
 } from "./practice";
@@ -165,16 +165,16 @@ function Shell({
   const [goal, explain] = useState<PlanGoal>({});
   const [filter, search] = useState("");
   const [group, expand] = useState("");
-  const [question, ask] = useState({ text: "", gpt: false });
   const [personalQuestion, write] = useState("");
   const [draft, update] = useState<Draft>();
   const [result, show] = useState<Reading>();
   const [journalTab, toggle] = useState("Недавние");
-  const [card, study] = useState<number>();
   const [busy, wait] = useState(false);
   const running = useRef(false);
   const [needBirth, birthPrompt] = useState(false);
   const saved = result && m.favorites.includes(result.reading_id);
+  const showNote =
+    result && (result.note || ![dailyCard, horoscope].includes(result.spread));
   const title =
     page === "Выбор карт"
       ? draft?.spread
@@ -254,16 +254,11 @@ function Shell({
     show(r);
     nav("Результат");
   }
-  function learn(id: number) {
-    study(id);
-    nav("Значение карты");
-  }
   function choose(q: string, gpt = false) {
     const text = Object.hasOwn(m.question_aliases, q)
       ? m.question_aliases[q]
       : q;
-    ask({ text, gpt: gpt && !m.book_questions.includes(text) });
-    nav("Расклад");
+    start("Три карты", text, gpt && !m.book_questions.includes(text));
   }
   function start(spread: string, q = "", gpt = false) {
     haptic();
@@ -287,7 +282,13 @@ function Shell({
       plans({ spread, question: q, gpt });
       return;
     }
-    if (!gpt && !m.left && spread !== dailyCard && spread !== "Гороскоп") {
+    if (
+      !gpt &&
+      !m.unlimited &&
+      !m.left &&
+      spread !== dailyCard &&
+      spread !== horoscope
+    ) {
       plans({ spread, question: q, more: true });
       return;
     }
@@ -295,12 +296,11 @@ function Shell({
       spread,
       question: q,
       picks: [],
-      partner: "",
       gpt,
       consent: false,
       key: requestKey(),
     });
-    if (["Совместимость", "Нумерология"].includes(spread) && !m.profile.birth) {
+    if (spread === "Нумерология" && !m.profile.birth) {
       birthPrompt(true);
       nav("Профиль");
       return;
@@ -311,15 +311,7 @@ function Shell({
     back();
     if (goal.spread) start(goal.spread, goal.question, goal.gpt);
   }
-  function claim() {
-    run(async () => {
-      await api("bonus", "POST");
-      haptic();
-      notify("Бонус получен · +1 запрос");
-    });
-  }
-  function submit() {
-    if (!draft) return;
+  function submit(draft: Draft) {
     run(async () => {
       const reading = await api<Reading>("read", "POST", {
         key: draft.key,
@@ -327,7 +319,6 @@ function Shell({
         spread: draft.spread,
         picks: draft.picks,
         consent: draft.gpt && draft.consent,
-        partner: draft.partner || null,
       });
       if (draft.gpt) {
         write("");
@@ -415,14 +406,14 @@ function Shell({
           </nav>
           <button
             className="balance"
-            aria-label={`Тарифы: ${m.plan}, обычных запросов ${m.left}, ответов GPT ${m.gpt.left}`}
+            aria-label={`Тарифы: ${m.plan}, ${m.unlimited ? "безлимитные расклады" : `запросов ${m.left}`}`}
             disabled={busy}
             onClick={() => plans()}
           >
             {m.plan}
             <span />
             <Layers3 />
-            {m.left}
+            {m.unlimited ? "∞" : m.left}
             {m.gpt.paid && (
               <>
                 <span />
@@ -444,18 +435,7 @@ function Shell({
         )}
         <fieldset disabled={busy} aria-busy={busy}>
           {page === home && (
-            <Home
-              m={m}
-              start={start}
-              bonus={claim}
-              pick={choose}
-              library={() => nav("Библиотека карт")}
-              revisit={open}
-            />
-          )}
-          {page === "Библиотека карт" && <Library learn={learn} />}
-          {page === "Значение карты" && (
-            <Library selected={card} learn={learn} />
+            <Home m={m} start={start} pick={choose} plans={() => plans()} />
           )}
           {page === gptTitle && (
             <GptStart
@@ -465,7 +445,7 @@ function Shell({
               choose={(q) => choose(q, true)}
               plans={() => plans({ gpt: true })}
               history={() => {
-                toggle("GPT");
+                toggle("Медиум");
                 nav(journal);
               }}
             />
@@ -481,15 +461,6 @@ function Shell({
               gpt={() => nav(gptTitle)}
             />
           )}
-          {page === "Расклад" && (
-            <Spreads
-              m={m}
-              question={question.text}
-              gpt={question.gpt}
-              change={(gpt) => ask({ ...question, gpt })}
-              choose={(s) => start(s, question.text, question.gpt)}
-            />
-          )}
           {page === "Выбор карт" && draft && (
             <Deck
               m={m}
@@ -501,7 +472,7 @@ function Shell({
           )}
           {page === "Результат" && result && (
             <>
-              <Interpretation m={m} r={result} learn={learn} />
+              <Interpretation r={result} />
               <div className="actions">
                 <button
                   className="secondary"
@@ -547,15 +518,17 @@ function Shell({
               </div>
               <div className="saved-hint">
                 <small>Повторный просмотр бесплатный</small>
-                <button
-                  onClick={() =>
-                    document
-                      .getElementById("reflection")
-                      ?.scrollIntoView({ block: "center" })
-                  }
-                >
-                  К заметке
-                </button>
+                {showNote && (
+                  <button
+                    onClick={() =>
+                      document
+                        .getElementById("reflection")
+                        ?.scrollIntoView({ block: "center" })
+                    }
+                  >
+                    К заметке
+                  </button>
+                )}
               </div>
               <Insights
                 key={result.reading_id}
@@ -566,7 +539,9 @@ function Shell({
                 notify={notify}
                 plans={() => plans({ gpt: true })}
               />
-              <Reflection m={m} r={result} run={run} notify={notify} />
+              {showNote && (
+                <Reflection m={m} r={result} run={run} notify={notify} />
+              )}
               <button
                 className="primary full"
                 onClick={() => nav(questions, true)}
@@ -576,13 +551,7 @@ function Shell({
             </>
           )}
           {page === journal && (
-            <Journal
-              m={m}
-              tab={journalTab}
-              toggle={toggle}
-              show={open}
-              learn={learn}
-            />
+            <Journal m={m} tab={journalTab} toggle={toggle} show={open} />
           )}
           {page === "Профиль" && (
             <>
@@ -609,13 +578,7 @@ function Shell({
             </>
           )}
           {page === "Тарифы" && (
-            <Plans
-              m={m}
-              invoice={invoice}
-              goal={goal}
-              claim={claim}
-              resume={resume}
-            />
+            <Plans m={m} invoice={invoice} goal={goal} resume={resume} />
           )}
           {office && (
             <React.Suspense
@@ -646,12 +609,7 @@ function Shell({
           </button>
         </div>
       )}
-      {!office && (
-        <footer>
-          {m.test && <span>Демо · без AI и оплаты</span>}Для развлечения и
-          самопознания
-        </footer>
-      )}
+      {!office && m.test && <footer>Демо · без оплаты</footer>}
     </main>
   );
 }
