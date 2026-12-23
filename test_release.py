@@ -10,6 +10,8 @@ from uuid import uuid4
 import httpx
 import pytest
 import pytest_asyncio
+from aiogram import Bot
+from aiogram.types import Update
 from sqlalchemy import select
 
 import api
@@ -18,6 +20,7 @@ import gateway
 import worker
 from catalog import ROOT, catalog, deck
 from models import Event, Session, User, engine
+from personal import portrait
 from readings import BOOK, QUESTIONS, from_book
 
 
@@ -312,8 +315,10 @@ async def test_first_start_and_admin_support(client, monkeypatch):
         text="/start first",
         from_user=SimpleNamespace(id=uid, first_name="Анна", language_code="ru"),
         answer=AsyncMock(),
+        answer_photo=AsyncMock(return_value=None),
     )
     await bot.welcome(m)
+    m.answer_photo.assert_awaited_once()
     assert (await c.get("/api/me")).json()["profile"]["name"] == "Анна"
     assert (
         await c.put("/api/me", json={"name": "Аня", "zone": "Asia/Tbilisi"})
@@ -350,3 +355,191 @@ async def test_reminder_once_in_local_time(client, monkeypatch):
     assert not await worker.deliver(bot_mock, AsyncMock(), only_uid=uid)
     bot_mock.send_message.assert_awaited_once()
     assert (await c.put("/api/me", json={**profile, "notifications": False})).is_success
+
+
+def test_portrait_recalculates_on_birthday():
+    p = {"birth": "2000-03-21"}
+    assert portrait(p, date(2026, 3, 20)) == {
+        "age": 25,
+        "sign": "Овен",
+        "element": "Огонь",
+        "path": 8,
+    }
+    assert portrait(p, date(2026, 3, 21))["age"] == 26
+
+
+@pytest.mark.asyncio
+async def test_journal_is_private_and_edits_never_change_draws(client, monkeypatch):
+    c, uid = client
+    daily = (await c.post("/api/read", json=draw())).json()
+    rid = daily["reading_id"]
+    path = f"/api/notes/{rid}"
+    data = {"version": 0, "text": "Новая цель"}
+    assert (await c.put(path, json=data)).json()["version"] == 1
+    assert (await c.put(path, json=data)).status_code == 409
+    assert (await c.get("/api/notes")).json() == [dict(daily, note=data["text"])]
+    assert (await c.post("/api/read", json=draw())).json() == daily
+    assert (await c.post(f"/api/save/{rid}")).is_success
+    assert (await c.get("/api/saved")).json() == [daily]
+    week = (await c.get("/api/activity")).json()
+    assert (
+        len(week["days"]) == 7
+        and week["days"][daily["day"]] == 1
+        and week["unique"] == 1
+    )
+    gallery = (await c.get("/api/library")).json()
+    assert (
+        len(gallery) == 78
+        and gallery[daily["cards"][0]["id"]]["advice"] == daily["sections"][1]["text"]
+    )
+    assert (await c.get("/api/me")).json()["left"] == 3
+    with monkeypatch.context() as other:
+        other.setitem(api.app.dependency_overrides, api.identity, lambda: uid - 1)
+        assert (await c.get(path)).status_code == 404
+        assert (await c.put(path, json=data)).status_code == 404
+        assert (await c.get("/api/notes")).json() == []
+        assert (await c.get("/api/activity")).json()["unique"] == 0
+    assert (await c.put(path, json={"text": "", "version": 1})).is_success
+    assert not (await c.get("/api/notes")).json()
+    assert not (await c.get(path)).json()["text"]
+
+
+@pytest.mark.asyncio
+async def test_reminders_use_custom_hour_and_respect_stop(client, monkeypatch):
+    c, uid = client
+    monkeypatch.setattr(worker, "local", True)
+    now = (datetime.now(timezone.utc) + timedelta(days=2)).replace(hour=5, minute=0)
+    data = {"zone": "Asia/Tbilisi", "notifications": True, "reminder_hour": 20}
+    assert (await c.put("/api/me", json=data)).is_success
+    assert (await c.put("/api/me", json={"reminder_hour": 24})).status_code == 422
+    await worker.schedule(now)
+    bot_mock = AsyncMock()
+    assert not await worker.deliver(bot_mock, AsyncMock(), only_uid=uid)
+    await worker.schedule(now.replace(hour=16))
+    await bot.stop_reminders(
+        SimpleNamespace(from_user=SimpleNamespace(id=uid), answer=AsyncMock())
+    )
+    assert await worker.deliver(bot_mock, AsyncMock(), only_uid=uid)
+    bot_mock.send_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_interview_via_real_dispatcher_and_mini_app(client, monkeypatch):
+    c, uid = client
+    monkeypatch.setattr(api.settings, "app_url", "https://example.invalid")
+    tg = Bot("123456:mock")
+    send = AsyncMock(return_value=True)
+    monkeypatch.setattr(tg.session, "make_request", send)
+    actor = {"id": uid, "first_name": "Анна", "language_code": "ru", "is_bot": False}
+    serial = 0
+
+    async def dispatch(text=None, button=None, photo=False):
+        nonlocal serial
+        serial += 1
+        message = {
+            "message_id": serial,
+            "date": int(time.time()),
+            "chat": {"id": uid, "type": "private"},
+            "from": actor,
+            "text": text or "Вопрос",
+        }
+        if photo:
+            message["photo"] = [
+                dict(file_id="demo", file_unique_id="one", width=100, height=100)
+            ]
+        update = (
+            {"message": message}
+            if text
+            else {
+                "callback_query": {
+                    "id": str(serial),
+                    "from": actor,
+                    "chat_instance": "private",
+                    "message": message,
+                    "data": button,
+                }
+            }
+        )
+        await bot.dp.feed_update(
+            tg, Update.model_validate({"update_id": serial, **update})
+        )
+        return send.await_args.args[1]
+
+    def callback(message, title):
+        return next(
+            b.callback_data
+            for row in message.reply_markup.inline_keyboard
+            for b in row
+            if title in b.text
+        )
+
+    first = await dispatch("/start source")
+    start = callback(first, "Начать анкету")
+    assert "Как к вам" in (await dispatch(button=start, photo=True)).caption
+    assert (await dispatch(button=start)).show_alert
+    gender = await dispatch("Аня")
+    await dispatch(button=callback(gender, "Женский"))
+    assert "Такой даты нет" in (await dispatch("31.02.1990")).text
+    assert "Когда вы родились" in (await dispatch("/start another")).text
+    await dispatch("21.03.2000")
+    await dispatch("/skip")
+    current = (await c.get("/api/me")).json()
+    assert (
+        current["onboarding"]["stage"] == "focus" and "birth" not in current["profile"]
+    )
+    token = current["onboarding"]["token"]
+
+    async def step(action, value=""):
+        nonlocal token
+        res = await c.post(
+            "/api/onboarding", json={"token": token, "action": action, "value": value}
+        )
+        assert res.status_code == 200, res.text
+        part = res.json()["step"]
+        token = part["token"] if part else ""
+        return part
+
+    await step("answer", "work")
+    assert (await step("back"))["stage"] == "focus"
+    await step("answer", "money")
+    await step("answer", "en")
+    await step("answer", "Asia/Tbilisi")
+    review = await step("answer", "20")
+    assert review["summary"]["Напоминания"] == "20:00"
+    await step("save")
+    result = (await c.get("/api/me")).json()
+    assert not result["onboarding"] and result["portrait"]["element"] == "Огонь"
+    assert result["profile"] == dict(
+        name="Аня",
+        language="en",
+        birth="2000-03-21",
+        gender="Женский",
+        focus="money",
+        zone="Asia/Tbilisi",
+        notifications=True,
+        reminder_hour=20,
+    )
+    assert "Число пути 8" in (await dispatch("/start")).text
+    await dispatch("/stop")
+    assert not (await c.get("/api/me")).json()["profile"]["notifications"]
+    await dispatch("/profile")
+    await dispatch("/cancel")
+    assert (await c.get("/api/me")).json()["profile"]["name"] == "Аня"
+    await tg.session.close()
+
+
+@pytest.mark.asyncio
+async def test_first_visit_skip_is_persistent_and_stale_taps_are_rejected(client):
+    c, uid = client
+    data = (await c.get("/api/me", headers={"X-Timezone": "Asia/Tokyo"})).json()
+    payload = {"action": "start", "token": data["onboarding"]["token"]}
+    responses = await asyncio.gather(
+        *(c.post("/api/onboarding", json=payload) for _ in range(2))
+    )
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    state = (await c.get("/api/me")).json()["onboarding"]
+    assert state["stage"] == "name"
+    await c.post("/api/onboarding", json={"action": "exit", "token": state["token"]})
+    assert (await c.get("/api/me")).json()["onboarding"] is None
+    async with Session() as db:
+        assert (await db.get(User, uid)).profile["_setup"] == {"stage": "skipped"}

@@ -17,6 +17,18 @@ export interface Reading {
   answer: string;
   sections?: { title: string; text: string }[];
   source?: "book" | "ai" | "local";
+  note?: string;
+}
+export interface Interview {
+  token: string;
+  stage: string;
+  title: string;
+  hint: string;
+  current: string;
+  index: number;
+  total: number;
+  options: { value: string; label: string }[];
+  summary: Record<string, string>;
 }
 export interface Account {
   profile: {
@@ -27,6 +39,16 @@ export interface Account {
     zone?: string;
     language?: string;
     notifications?: boolean;
+    reminder_hour?: number;
+    focus?: string;
+  };
+  onboarding: Interview | null;
+  portrait: { age: number; sign: string; element: string; path: number } | null;
+  focuses: Record<string, string>;
+  profile_options: {
+    gender: string[];
+    status: string[];
+    language: Record<string, string>;
   };
   brand: string;
   test: boolean;

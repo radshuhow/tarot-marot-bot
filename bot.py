@@ -5,8 +5,11 @@ from uuid import uuid4
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.enums import ChatType
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
+    BotCommand,
+    FSInputFile,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     LabeledPrice,
@@ -15,44 +18,180 @@ from aiogram.types import (
 )
 from sqlalchemy import select
 
-from api import account
+from api import account, today_for, zone_locked
+from catalog import ROOT
 from models import Event, Item, Session, settings
+from personal import FOCUS, StaleStep, advance, begin, portrait, prompt
 from rewards import reward
 from tracking import enqueue
 
 dp = Dispatcher()
+welcome_image = ROOT / "welcome.jpg"
+welcome_file_id = None
+
+
+def web_button(text, page=""):
+    url = settings.app_url.rstrip("/") + "/" + (f"?page={page}" if page else "")
+    return InlineKeyboardButton(text=text, web_app=WebAppInfo(url=url))
+
+
+def home_message(user):
+    name = user.profile.get("name")
+    lines = [f"✦ {settings.brand}", f"Здравствуйте{', ' + name if name else ''}!"]
+    info = portrait(user.profile, today_for(user))
+    if info:
+        lines.append(f"{info['sign']} · {info['element']} · Число пути {info['path']}")
+    if user.profile.get("focus") in FOCUS:
+        lines.append("Ваша тема: " + FOCUS[user.profile["focus"]])
+    lines.extend(
+        [
+            "",
+            f"Карта дня и гороскоп — бесплатно. Ваш тариф: {user.plan}. Ежедневный бонус — ещё один запрос.",
+            "Карты дают повод для размышления, а не точные предсказания.",
+            "",
+            "Анкета — /profile · Выключить напоминания — /stop",
+        ]
+    )
+    return "\n".join(lines), InlineKeyboardMarkup(
+        inline_keyboard=[
+            [web_button("✦ Открыть " + settings.brand)],
+            [
+                web_button("Карта дня", "today"),
+                web_button("Задать вопрос", "questions"),
+            ],
+            [web_button("Мой дневник", "journal"), web_button("Профиль", "profile")],
+        ]
+    )
+
+
+def interview_message(user, limit, error=None):
+    step = prompt(user.profile)
+    if not step:
+        return home_message(user)
+
+    def button(label, action):
+        return InlineKeyboardButton(
+            text=label, callback_data=f"ob:{step['token']}:{action}"
+        )
+
+    rows = []
+    stage = step["stage"]
+    if stage == "intro":
+        heading = f"✦ {settings.brand}\n\nКарта дня и гороскоп — бесплатно. Запросов в месяц на Free: {limit}. Ещё один можно получать каждый день как бонус."
+        rows.append([button("Начать анкету", "start")])
+    elif stage == "review":
+        heading = "✦ Ваш профиль"
+        rows.append([button("Сохранить профиль", "save")])
+    else:
+        heading = f"✦ Шаг {step['index']} из {step['total']}"
+        columns = 1 if stage in ("name", "birth", "focus", "status") else 2
+        for i, option in enumerate(step["options"]):
+            if i % columns == 0:
+                rows.append([])
+            mark = "✓ " if option["value"] == step["current"] else ""
+            rows[-1].append(button(mark + option["label"], f"c{i}"))
+    lines = [heading, "", step["title"], step["hint"]]
+    if step["summary"]:
+        lines.extend(["", *(f"{k}: {v}" for k, v in step["summary"].items())])
+    if error:
+        lines.extend(["", error])
+    if stage != "intro":
+        rows.append([button("Назад", "back")])
+        if stage != "review":
+            rows[-1].append(button("Пропустить", "skip"))
+    rows.append(
+        [
+            button(
+                "Сразу к картам" if stage == "intro" else "Выйти без сохранения", "exit"
+            )
+        ]
+    )
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def free_limit(db):
+    return (await db.get(Item, "plans")).data["FREE"]["limit"]
 
 
 @dp.message(CommandStart(), F.chat.type == ChatType.PRIVATE)
 async def welcome(m):
+    global welcome_file_id
     async with Session.begin() as db:
         u = await account(db, m.from_user.id)
+        begin(u, m.from_user)
+        intro = u.profile.get("_setup", {}).get("stage") == "intro"
         if u.source is None:
             u.source = m.text.partition(" ")[2][:64]
-            u.profile = {
-                "language": m.from_user.language_code or "ru",
-                "name": m.from_user.first_name[:64],
-                **u.profile,
-            }
             await enqueue(db, u, "lead", f"lead-{u.id}")
-        limit = (await db.get(Item, "plans")).data["FREE"]["limit"]
-    keyboard = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text="Открыть " + settings.brand,
-                    web_app=WebAppInfo(url=settings.app_url),
-                )
-            ]
-        ]
-    )
-    await m.answer(
-        f"✦ {settings.brand}\nКарта дня и гороскоп доступны каждый день без списаний. "
-        f"Расклады по готовым вопросам на тарифе Free: {limit} в месяц. "
-        "Ежедневный бонус даёт ещё один запрос.\n\n"
-        "Результаты — повод для размышлений, а не точные предсказания.",
-        reply_markup=keyboard,
-    )
+        text, keyboard = interview_message(u, await free_limit(db))
+    if intro and welcome_image.is_file():
+        try:
+            sent = await m.answer_photo(
+                welcome_file_id or FSInputFile(welcome_image),
+                caption=text,
+                reply_markup=keyboard,
+            )
+            if getattr(sent, "photo", None):
+                welcome_file_id = sent.photo[-1].file_id
+            return
+        except TelegramBadRequest:
+            welcome_file_id = None
+    await m.answer(text, reply_markup=keyboard)
+
+
+@dp.message(Command("profile"), F.chat.type == ChatType.PRIVATE)
+async def setup_profile(m):
+    async with Session.begin() as db:
+        u = await account(db, m.from_user.id)
+        begin(u, m.from_user, edit=True)
+        text, keyboard = interview_message(u, await free_limit(db))
+    await m.answer(text, reply_markup=keyboard)
+
+
+@dp.message(Command("stop"), F.chat.type == ChatType.PRIVATE)
+async def stop_reminders(m):
+    async with Session.begin() as db:
+        u = await account(db, m.from_user.id)
+        state = dict(u.profile.get("_setup", {}))
+        if state.get("token"):
+            state["draft"] = {**state["draft"], "notifications": False}
+            state["token"] = uuid4().hex[:12]
+        u.profile = {**u.profile, "notifications": False, "_setup": state}
+    await m.answer("Напоминания выключены. Настройки и анкета — /profile.")
+
+
+@dp.callback_query(F.data.startswith("ob:"), F.message.chat.type == ChatType.PRIVATE)
+async def answer_button(q):
+    async with Session.begin() as db:
+        u = await account(db, q.from_user.id)
+        step = prompt(u.profile)
+        token, _, action = q.data.removeprefix("ob:").partition(":")
+        error = None
+        try:
+            if not step or token != step["token"]:
+                raise StaleStep("Это старый вопрос. Откройте /start для продолжения.")
+            value = ""
+            if action.startswith("c") and action[1:].isdigit():
+                value = step["options"][int(action[1:])]["value"]
+                action = "answer"
+            advance(u, token, action, value, zone_locked=await zone_locked(db, u))
+        except IndexError:
+            error = "Выберите актуальный вариант."
+        except ValueError as exc:
+            error = str(exc)
+        if not error:
+            text, keyboard = interview_message(u, await free_limit(db))
+    if error:
+        await q.answer(error, show_alert=True)
+        return
+    await q.answer()
+    try:
+        if q.message.photo:
+            await q.message.edit_caption(caption=text, reply_markup=keyboard)
+        else:
+            await q.message.edit_text(text, reply_markup=keyboard)
+    except TelegramBadRequest:
+        await q.message.answer(text, reply_markup=keyboard)
 
 
 @dp.message(Command("paysupport"), F.chat.type == ChatType.PRIVATE)
@@ -252,10 +391,51 @@ async def refunded(m):
         )
 
 
+@dp.message(F.chat.type == ChatType.PRIVATE, F.text)
+async def answer_text(m):
+    command = m.text.split("@", 1)[0].lower()
+    if command.startswith("/") and command not in ("/skip", "/cancel"):
+        await m.answer(
+            "Открыть меню — /start. Заполнить анкету — /profile. Поддержка — /paysupport."
+        )
+        return
+    async with Session.begin() as db:
+        user = await account(db, m.from_user.id)
+        step = prompt(user.profile)
+        if m.message_id <= user.profile.get("_last_input", 0):
+            return
+        error = None
+        if step:
+            action = {"/skip": "skip", "/cancel": "exit"}.get(command, "answer")
+            try:
+                advance(
+                    user,
+                    step["token"],
+                    action,
+                    m.text,
+                    zone_locked=await zone_locked(db, user),
+                )
+            except ValueError as exc:
+                error = str(exc)
+            user.profile = {**user.profile, "_last_input": m.message_id}
+        text, keyboard = interview_message(user, await free_limit(db), error)
+    await m.answer(text, reply_markup=keyboard)
+
+
 async def main(*, handle_signals=True):
     if settings.mode == "test" or not settings.app_url.startswith("https://"):
         raise ValueError("Configure production HTTPS")
     async with Bot(settings.bot_token) as bot:
+        await bot.set_my_commands(
+            commands=[
+                BotCommand(
+                    command="start", description="Открыть меню и продолжить анкету"
+                ),
+                BotCommand(command="profile", description="Настроить профиль"),
+                BotCommand(command="stop", description="Выключить напоминания"),
+                BotCommand(command="paysupport", description="Помощь с оплатой"),
+            ]
+        )
         await bot.set_chat_menu_button(
             menu_button=MenuButtonWebApp(
                 text="Открыть", web_app=WebAppInfo(url=settings.app_url)

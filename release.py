@@ -9,16 +9,17 @@ from catalog import ROOT
 
 FILES = """
     .env.example .gitignore .github/workflows/check.yml
-    README.md PROJECT_STATUS.md ECONOMICS.md TASKS.md
+    README.md PROJECT_STATUS.md ECONOMICS.md TASKS.md PRODUCT_RESEARCH.md
     requirements.txt requirements.lock pytest.ini alembic.ini
     setup.sh deploy.sh services.sh demo.cmd nginx.conf ecosystem.config.cjs
     api.py art.py bot.py catalog.py conftest.py gateway.py import_workbook.py
-    models.py readings.py release.py rewards.py run_no_db.py seed.py sky.py
+    models.py personal.py readings.py release.py rewards.py run_no_db.py seed.py sky.py
     smoke.py test_app.py test_release.py tracking.py worker.py
-    questions.json meanings.json
+    questions.json meanings.json welcome.jpg
     migrations/README migrations/env.py migrations/script.py.mako
     web/package.json web/package-lock.json web/index.html web/vite.config.mjs
     web/account.tsx web/practice.tsx web/main.tsx web/client.ts web/style.css
+    web/setup.tsx web/personal.css web/diary.tsx
     web/public/night.svg web/public/back.svg web/dist/index.html
     web/dist/night.svg web/dist/back.svg
 """.split()

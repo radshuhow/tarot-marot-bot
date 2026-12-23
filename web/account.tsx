@@ -1,63 +1,138 @@
-import React from "react";
-import { useQuery } from "@tanstack/react-query";
+import React, { useState } from "react";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import {
   Bookmark,
   ChevronRight,
   Copy,
   History,
   Moon,
+  Search,
   Settings,
   Star,
 } from "lucide-react";
 import { Account, Reading, api, copy, dayLabel, timeZone } from "./client";
+import { Portrait } from "./setup";
+import { WeekView, normalize } from "./diary";
 
-export type Run = (fn: () => Promise<void>) => void;
+export type Run = (fn: () => Promise<void>, sync?: boolean) => void;
 export function Journal({
   m,
-  favorites,
+  tab,
   toggle,
   show,
+  learn,
 }: {
   m: Account;
-  favorites: boolean;
-  toggle: (v: boolean) => void;
+  tab: string;
+  toggle: (v: string) => void;
   show: (r: Reading) => void;
+  learn: (id: number) => void;
 }) {
+  const [query, search] = useState("");
+  const favorites = tab === "Избранное";
+  const writing = tab === "Заметки";
   const saved = useQuery({
     queryKey: ["saved"],
     queryFn: () => api<Reading[]>("saved"),
     enabled: favorites,
     retry: false,
   });
-  const list = favorites ? saved.data : m.history;
+  const notes = useInfiniteQuery({
+    queryKey: ["notes"],
+    enabled: writing,
+    retry: false,
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) =>
+      api<Reading[]>("notes" + (pageParam ? `?before=${pageParam}` : "")),
+    getNextPageParam: (page) =>
+      page.length === 50 ? page.at(-1)?.reading_id : undefined,
+  });
+  const entries = writing
+    ? notes.data?.pages.flat()
+    : favorites
+      ? saved.data
+      : m.history;
+  const list = entries?.filter((r) =>
+    normalize(
+      [
+        r.question,
+        r.day,
+        dayLabel(r.day),
+        r.spread,
+        r.note,
+        ...r.cards.map((c) => c.name),
+      ].join(" "),
+    ).includes(normalize(query)),
+  );
   return (
     <>
+      <WeekView m={m} learn={learn} />
       <div className="tabs">
-        <button aria-pressed={!favorites} onClick={() => toggle(false)}>
+        <button
+          aria-pressed={tab === "Недавние"}
+          onClick={() => {
+            toggle("Недавние");
+            search("");
+          }}
+        >
           <History />
           Недавние
         </button>
-        <button aria-pressed={favorites} onClick={() => toggle(true)}>
+        <button
+          aria-pressed={favorites}
+          onClick={() => {
+            toggle("Избранное");
+            search("");
+          }}
+        >
           <Bookmark />
           Избранное
         </button>
+        <button
+          aria-pressed={writing}
+          onClick={() => {
+            toggle("Заметки");
+            search("");
+          }}
+        >
+          Заметки
+        </button>
       </div>
-      {!favorites && m.plan === "FREE" && (
+      {!!entries?.length && (
+        <label className="search">
+          <Search />
+          <input
+            type="search"
+            aria-label="Поиск в дневнике"
+            placeholder="Карта, вопрос, дата или заметка"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+        </label>
+      )}
+      {!favorites && !writing && m.plan === "FREE" && (
         <p className="muted">
           Последние 3 результата · сохраняйте важное в избранном
         </p>
       )}
-      {favorites && saved.isError ? (
-        <button className="row" onClick={() => saved.refetch()}>
+      {(favorites && saved.isError) || (writing && notes.isError) ? (
+        <button
+          className="row"
+          onClick={() => (writing ? notes.refetch() : saved.refetch())}
+        >
           Не удалось загрузить. Повторить
         </button>
       ) : !list ? (
         <div className="skeleton" />
       ) : list.length === 0 ? (
         <p className="empty">
-          {favorites
-            ? "Нажмите «Сохранить» под результатом, чтобы он появился здесь."
-            : "Здесь будут ваши карты дня, расклады и прогнозы."}
+          {query
+            ? "Совпадений в загруженных записях нет."
+            : writing
+              ? "После расклада оставьте заметку. Здесь можно будет найти её по тексту."
+              : favorites
+                ? "Нажмите «Сохранить» под результатом, чтобы он появился здесь."
+                : "Здесь будут ваши карты дня, расклады и прогнозы."}
         </p>
       ) : (
         list.map((r) => (
@@ -76,6 +151,7 @@ export function Journal({
                 {dayLabel(r.day)} · {r.spread}
               </small>
               <strong>{r.question || r.cards[0]?.name || r.spread}</strong>
+              {r.note && <small className="excerpt">{r.note}</small>}
             </span>
             {m.favorites.includes(r.reading_id) && (
               <Bookmark className="gold" size={16} />
@@ -83,6 +159,15 @@ export function Journal({
             <ChevronRight />
           </button>
         ))
+      )}
+      {writing && notes.hasNextPage && (
+        <button
+          className="secondary full"
+          disabled={notes.isFetchingNextPage}
+          onClick={() => notes.fetchNextPage()}
+        >
+          Загрузить ещё
+        </button>
       )}
     </>
   );
@@ -108,6 +193,7 @@ export function Profile({
   const p = m.profile;
   return (
     <>
+      <Portrait m={m} />
       <button className="row" onClick={plans}>
         <Star />
         <span>
@@ -137,6 +223,7 @@ export function Profile({
               language: form.language || p.language || "ru",
               birth: form.birth || null,
               notifications: !!form.notifications,
+              reminder_hour: Number(form.reminder_hour),
             });
             onSave();
           });
@@ -164,62 +251,87 @@ export function Profile({
           />
         </label>
         <small>Используется для гороскопа, нумерологии и совместимости.</small>
-        <div className="pair">
-          <label>
-            Пол
-            <input
-              name="gender"
-              defaultValue={p.gender}
-              maxLength={64}
-              placeholder="Не указан"
-            />
-          </label>
-          <label>
-            Статус отношений
-            <input
-              name="status"
-              defaultValue={p.status}
-              maxLength={100}
-              placeholder="Не указан"
-            />
-          </label>
-        </div>
-        {m.ai && (
-          <label>
-            Язык ответов AI
-            <select name="language" defaultValue={p.language || "ru"}>
-              {Object.entries({
-                ru: "Русский",
-                en: "English",
-                de: "Deutsch",
-                es: "Español",
-                fr: "Français",
-                it: "Italiano",
-                pt: "Português",
-              }).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
+        {(["gender", "status"] as const).map((key) => (
+          <label key={key}>
+            {key === "gender" ? "Пол" : "Статус отношений"}
+            <select name={key} defaultValue={p[key] || ""}>
+              <option value="">Не указывать</option>
+              {[...new Set([...m.profile_options[key], p[key]])].map(
+                (v) =>
+                  v && (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ),
+              )}
             </select>
           </label>
-        )}
+        ))}
+        <label>
+          Главная тема
+          <select name="focus" defaultValue={p.focus || ""}>
+            <option value="">Разные темы</option>
+            {Object.entries(m.focuses).map(([k, v]) => (
+              <option value={k} key={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Язык ответов AI
+          <select name="language" defaultValue={p.language || "ru"}>
+            {p.language && !m.profile_options.language[p.language] && (
+              <option value={p.language}>{p.language}</option>
+            )}
+            {Object.entries(m.profile_options.language).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </label>
         <div className="fact">
           <span>Часовой пояс</span>
           {p.zone || timeZone}
         </div>
-        {!m.test && (
-          <label className="toggle">
-            <input
-              name="notifications"
-              type="checkbox"
-              defaultChecked={p.notifications}
-            />
-            <span>Напоминать в Telegram в 09:00</span>
-          </label>
-        )}
+        <label className="toggle">
+          <input
+            name="notifications"
+            type="checkbox"
+            defaultChecked={p.notifications}
+          />
+          <span>
+            Напоминать в Telegram{m.test ? " (в демо без отправки)" : ""}
+          </span>
+        </label>
+        <label>
+          Время напоминания
+          <select name="reminder_hour" defaultValue={p.reminder_hour ?? 9}>
+            {Array.from({ length: 24 }, (_, i) => (
+              <option key={i} value={i}>
+                {String(i).padStart(2, "0")}:00
+              </option>
+            ))}
+          </select>
+        </label>
         <button className="primary full">Сохранить профиль</button>
       </form>
+      {!needBirth && (
+        <button
+          className="secondary full"
+          onClick={() =>
+            run(async () => {
+              await api("onboarding", "POST", {
+                token: "new",
+                action: "restart",
+              });
+            })
+          }
+        >
+          Пройти анкету заново
+        </button>
+      )}
       {m.invite && (
         <div className="panel">
           <h2>Пригласить друга</h2>

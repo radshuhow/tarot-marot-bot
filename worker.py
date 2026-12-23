@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from redis.asyncio import Redis
 from sqlalchemy import exists, func, select
 from sqlalchemy.orm import aliased
@@ -29,8 +30,11 @@ async def schedule(now):
             .execution_options(yield_per=200)
         )
         async for u in rows:
-            user_time = now.astimezone(ZoneInfo(u.profile.get("zone", "UTC")))
-            if user_time.hour != 9:
+            if not u.profile.get("zone"):
+                continue
+            user_time = now.astimezone(ZoneInfo(u.profile["zone"]))
+            hour = u.profile.get("reminder_hour", 9)
+            if user_time.hour != hour:
                 continue
             await db.execute(
                 insert(Event)
@@ -38,7 +42,11 @@ async def schedule(now):
                     uid=u.id,
                     key=f"remind:{u.id}:{user_time.date()}",
                     kind="reminder",
-                    data={"until": (now + timedelta(hours=1)).timestamp()},
+                    data={
+                        "until": (now + timedelta(hours=1)).timestamp(),
+                        "hour": hour,
+                        "zone": u.profile["zone"],
+                    },
                 )
                 .on_conflict_do_nothing()
             )
@@ -68,11 +76,41 @@ async def deliver(bot, client, *, only_uid=None):
             if (
                 event.kind == "reminder"
                 and u.profile.get("notifications")
+                and event.data.get("hour", 9) == u.profile.get("reminder_hour", 9)
+                and event.data.get("zone", u.profile.get("zone"))
+                == u.profile.get("zone")
                 and event.data["until"] > datetime.now(timezone.utc).timestamp()
             ):
+                day = event.key.rsplit(":", 1)[-1]
+                opened = await db.scalar(
+                    select(Event.id).filter_by(
+                        uid=u.id, kind="reading", key=f"{u.id}:Карта дня:{day}"
+                    )
+                )
+                markup = None
+                if settings.app_url.startswith("https://"):
+                    markup = InlineKeyboardMarkup(
+                        inline_keyboard=[
+                            [
+                                InlineKeyboardButton(
+                                    text="Открыть карту" if opened else "Выбрать карту",
+                                    web_app=WebAppInfo(
+                                        url=settings.app_url.rstrip("/")
+                                        + "/?page=today"
+                                    ),
+                                )
+                            ]
+                        ]
+                    )
                 await bot.send_message(
                     u.id,
-                    "✧ Сегодня вас ждёт карта дня. Отключить напоминания можно в профиле.",
+                    (
+                        "✧ Как прошёл день? Вернитесь к карте и запишите, что заметили."
+                        if opened
+                        else "✧ Ваша карта дня уже ждёт. Выберите её и найдите одну идею на сегодня."
+                    )
+                    + "\n\nОтключить напоминания — /stop.",
+                    reply_markup=markup,
                 )
                 status = "sent"
             elif event.kind == "postback" and settings.keitaro_url:

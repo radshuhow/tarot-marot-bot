@@ -29,6 +29,8 @@ import {
   requestKey,
 } from "./client";
 import { Admin, Journal, Plans, Profile } from "./account";
+import { InterviewScreen } from "./setup";
+import { Library, Reflection } from "./diary";
 import {
   Deck,
   Draft,
@@ -44,6 +46,7 @@ import "@fontsource-variable/manrope";
 import "@fontsource/cormorant-garamond/cyrillic-600.css";
 import "@fontsource/cormorant-garamond/latin-600.css";
 import "./style.css";
+import "./personal.css";
 
 tg.ready();
 if (inTelegram) {
@@ -114,6 +117,14 @@ function App() {
         )}
       </main>
     );
+  if (data.onboarding)
+    return (
+      <InterviewScreen
+        key={data.onboarding.token}
+        step={data.onboarding}
+        m={data}
+      />
+    );
   return (
     <Shell
       m={data}
@@ -132,7 +143,13 @@ function Shell({
   m: Account;
   refresh: () => Promise<boolean>;
 }) {
-  const [stack, route] = useState<string[]>([home]);
+  const [stack, route] = useState<string[]>(() => {
+    const page = new URLSearchParams(location.search).get("page");
+    if (page === "questions") return [home, questions];
+    if (page === "profile") return [home, "Профиль"];
+    if (page === "journal") return [home, journal];
+    return [home];
+  });
   const page = stack[stack.length - 1];
   const [message, notify] = useState("");
   const [reason, explain] = useState("");
@@ -141,7 +158,8 @@ function Shell({
   const [question, ask] = useState("");
   const [draft, update] = useState<Draft>();
   const [result, show] = useState<Reading>();
-  const [favorites, toggle] = useState(false);
+  const [journalTab, toggle] = useState("Недавние");
+  const [card, study] = useState<number>();
   const [busy, wait] = useState(false);
   const running = useRef(false);
   const [needBirth, birthPrompt] = useState(false);
@@ -149,6 +167,15 @@ function Shell({
   const title = page === "Выбор карт" ? draft?.spread : page;
   const active =
     tabs.filter(([name]) => stack.includes(name)).at(-1)?.[0] || home;
+  useEffect(() => {
+    if (new URLSearchParams(location.search).get("page") === "today")
+      start(dailyCard);
+    if (new URLSearchParams(location.search).has("page")) {
+      const url = new URL(location.href);
+      url.searchParams.delete("page");
+      history.replaceState(history.state, "", url);
+    }
+  }, []);
   useEffect(() => {
     document.title = `${m.brand} · ${title}`;
     window.scrollTo(0, 0);
@@ -208,6 +235,14 @@ function Shell({
   function open(r: Reading) {
     show(r);
     nav("Результат");
+  }
+  function learn(id: number) {
+    study(id);
+    nav("Значение карты");
+  }
+  function choose(q: string) {
+    ask(q);
+    nav("Расклад");
   }
   function start(spread: string, q = "") {
     haptic();
@@ -350,7 +385,19 @@ function Shell({
           </div>
         )}
         <fieldset disabled={busy} aria-busy={busy}>
-          {page === home && <Home m={m} start={start} bonus={claim} />}
+          {page === home && (
+            <Home
+              m={m}
+              start={start}
+              bonus={claim}
+              pick={choose}
+              library={() => nav("Библиотека карт")}
+            />
+          )}
+          {page === "Библиотека карт" && <Library learn={learn} />}
+          {page === "Значение карты" && (
+            <Library selected={card} learn={learn} />
+          )}
           {page === questions && (
             <Questions
               m={m}
@@ -358,10 +405,7 @@ function Shell({
               search={search}
               group={group}
               expand={expand}
-              pick={(q) => {
-                ask(q);
-                nav("Расклад");
-              }}
+              pick={choose}
               plans={() => plans("Свой вопрос доступен на VIP.")}
             />
           )}
@@ -383,7 +427,7 @@ function Shell({
           )}
           {page === "Результат" && result && (
             <>
-              <Interpretation r={result} />
+              <Interpretation r={result} learn={learn} />
               <div className="actions">
                 <button
                   className="secondary"
@@ -427,6 +471,7 @@ function Shell({
                   Копировать
                 </button>
               </div>
+              <Reflection m={m} r={result} run={run} notify={notify} />
               <button
                 className="primary full"
                 onClick={() => nav(questions, true)}
@@ -436,7 +481,13 @@ function Shell({
             </>
           )}
           {page === journal && (
-            <Journal m={m} favorites={favorites} toggle={toggle} show={open} />
+            <Journal
+              m={m}
+              tab={journalTab}
+              toggle={toggle}
+              show={open}
+              learn={learn}
+            />
           )}
           {page === "Профиль" && (
             <>

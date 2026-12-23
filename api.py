@@ -16,11 +16,24 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import aliased
 
-from catalog import BASIC, CARD_IDS, DAILY, QUESTION_ALIASES, ROOT
+from catalog import BASIC, CARD_IDS, DAILY, QUESTION_ALIASES, ROOT, deck
 from gateway import interpret
 from models import Event, Item, Session, User, insert, local, settings
-from readings import QUESTIONS, from_book, offline
+from personal import (
+    FOCUS,
+    GENDERS,
+    LANGUAGES,
+    RELATIONSHIPS,
+    StaleStep,
+    advance,
+    begin,
+    portrait,
+    prompt,
+    public_profile,
+)
+from readings import BOOK, QUESTIONS, from_book, offline
 from rewards import reward
 from sky import calculate
 
@@ -66,6 +79,7 @@ async def identity(request: Request, authorization: str = Header("")):
             ):
                 raise ValueError
             uid = data.user.id
+            request.state.telegram_user = data.user
         except Exception:
             raise HTTPException(401, "Откройте приложение заново в Telegram")
     window = int(time.time() / 60)
@@ -99,10 +113,9 @@ def today_for(u):
     return datetime.now(ZoneInfo(u.profile.get("zone", "UTC"))).date()
 
 
-async def set_zone(db, u, zone):
-    if "zone" not in u.profile:
-        # Existing accounts with prior usage already operate on UTC.
-        used = await db.scalar(
+async def zone_locked(db, u):
+    return bool(
+        await db.scalar(
             select(Event.id)
             .where(
                 Event.uid == u.id,
@@ -110,7 +123,13 @@ async def set_zone(db, u, zone):
             )
             .limit(1)
         )
-        u.profile = {**u.profile, "zone": "UTC" if used else zone}
+    )
+
+
+async def set_zone(db, u, zone):
+    if "zone" not in u.profile:
+        # Existing accounts with prior usage already operate on UTC.
+        u.profile = {**u.profile, "zone": "UTC" if await zone_locked(db, u) else zone}
 
 
 def period(u, today):
@@ -166,9 +185,10 @@ async def health():
 
 
 @app.get("/api/me")
-async def me(uid=Depends(identity), x_timezone: str = Header("")):
+async def me(request: Request, uid=Depends(identity), x_timezone: str = Header("")):
     async with Session.begin() as db:
         u = await account(db, uid)
+        begin(u, getattr(request.state, "telegram_user", None))
         if x_timezone and "zone" not in u.profile:
             try:
                 ZoneInfo(x_timezone)
@@ -201,7 +221,13 @@ async def me(uid=Depends(identity), x_timezone: str = Header("")):
             test=settings.mode == "test",
             demo_plans=local and settings.mode == "test",
             admin=uid in settings.admin_ids,
-            profile=u.profile,
+            profile=public_profile(u.profile),
+            onboarding=prompt(u.profile),
+            portrait=portrait(u.profile, today),
+            focuses=FOCUS,
+            profile_options=dict(
+                gender=GENDERS, status=RELATIONSHIPS, language=LANGUAGES
+            ),
             plan=u.plan,
             expires=u.expires,
             today=str(today),
@@ -225,6 +251,34 @@ async def me(uid=Depends(identity), x_timezone: str = Header("")):
         )
 
 
+class Step(BaseModel):
+    token: str = Field(min_length=1, max_length=32)
+    action: str = Field(max_length=12)
+    value: str = Field(default="", max_length=100)
+
+
+@app.post("/api/onboarding")
+async def onboarding(step: Step, uid=Depends(identity)):
+    async with Session.begin() as db:
+        u = await account(db, uid)
+        if step.action == "restart":
+            begin(u, edit=True)
+            return {"step": prompt(u.profile)}
+        try:
+            advance(
+                u,
+                step.token,
+                step.action,
+                step.value,
+                zone_locked=await zone_locked(db, u),
+            )
+        except StaleStep as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"step": prompt(u.profile)}
+
+
 class Profile(BaseModel):
     name: str = Field(default="", max_length=64)
     gender: str = Field(default="", max_length=64)
@@ -233,6 +287,8 @@ class Profile(BaseModel):
     zone: str = Field(default="UTC", max_length=64)
     language: str = Field(default="ru", max_length=32)
     notifications: bool = False
+    reminder_hour: StrictInt = Field(default=9, ge=0, le=23)
+    focus: str = Field(default="", max_length=24)
 
 
 @app.put("/api/me")
@@ -243,12 +299,27 @@ async def profile(p: Profile, uid=Depends(identity)):
         raise HTTPException(422, "Часовой пояс")
     async with Session.begin() as db:
         u = await account(db, uid)
-        await set_zone(db, u, p.zone)
-        if u.profile["zone"] != p.zone:
+        requested_zone = (
+            p.zone if "zone" in p.model_fields_set else u.profile.get("zone", "UTC")
+        )
+        await set_zone(db, u, requested_zone)
+        if u.profile["zone"] != requested_zone and await zone_locked(db, u):
             raise HTTPException(409, "Часовой пояс уже задан")
+        if p.focus and p.focus not in FOCUS:
+            raise HTTPException(422, "Выберите тему из списка")
+        if (
+            "language" in p.model_fields_set
+            and p.language not in LANGUAGES
+            and p.language != u.profile.get("language")
+        ):
+            raise HTTPException(422, "Выберите язык из списка")
+        u.profile = {**u.profile, "zone": requested_zone}
         if p.birth and not date(1900, 1, 1) <= p.birth <= today_for(u):
             raise HTTPException(422, "Проверьте дату рождения")
-        u.profile = dict(p.model_dump(mode="json"), name=p.name.strip())
+        update = p.model_dump(mode="json", exclude_unset=True)
+        if "name" in update:
+            update["name"] = p.name.strip()
+        u.profile = {**u.profile, **update, "_setup": {"stage": "done"}}
     return True
 
 
@@ -449,6 +520,104 @@ async def saved(uid=Depends(identity)):
                 .order_by(Event.id.desc())
             )
         ]
+
+
+@app.get("/api/library")
+async def library(uid=Depends(identity)):
+    return [
+        dict(
+            id=CARD_IDS[name],
+            name=name,
+            theme=theme,
+            meaning=BOOK["daily"][name][0],
+            advice=BOOK["daily"][name][1],
+        )
+        for name, theme in deck.items()
+    ]
+
+
+@app.get("/api/activity")
+async def activity(uid=Depends(identity)):
+    async with Session() as db:
+        user = await db.get(User, uid)
+        today = today_for(user) if user else datetime.now(timezone.utc).date()
+        days = {str(today - timedelta(days=i)): 0 for i in reversed(range(7))}
+        rows = await db.execute(
+            select(Event.data["day"].as_string(), Event.data["cards"]).where(
+                Event.kind == "reading",
+                Event.uid == uid,
+                Event.data["day"].as_string().in_(days),
+            )
+        )
+        counts = Counter()
+        for day, cards in rows:
+            days[day] += 1
+            counts.update(c["name"] for c in cards or [] if c["name"] in CARD_IDS)
+        return dict(
+            days=days,
+            unique=len(counts),
+            recurring=[
+                dict(name=name, id=CARD_IDS[name], count=n)
+                for name, n in counts.most_common(3)
+                if n > 1
+            ],
+        )
+
+
+class Note(BaseModel):
+    text: str = Field(max_length=2000)
+    version: StrictInt = Field(ge=0)
+
+
+async def note_for(db, uid, rid):
+    if not await db.scalar(select(Event.id).filter_by(uid=uid, id=rid, kind="reading")):
+        raise HTTPException(404, "Расклад не найден")
+    return await db.scalar(select(Event).filter_by(uid=uid, key=f"note:{rid}"))
+
+
+@app.get("/api/notes/{rid}")
+async def get_note(rid: int, uid=Depends(identity)):
+    async with Session() as db:
+        note = await note_for(db, uid, rid)
+        return note.data if note else {"text": "", "version": 0}
+
+
+@app.put("/api/notes/{rid}")
+async def save_note(rid: int, p: Note, uid=Depends(identity)):
+    async with Session.begin() as db:
+        await account(db, uid)
+        note = await note_for(db, uid, rid)
+        if p.version != (note.data["version"] if note else 0):
+            raise HTTPException(
+                409,
+                "Заметка изменилась на другом устройстве. Скопируйте свой текст и откройте её снова.",
+            )
+        if not note:
+            note = Event(uid=uid, key=f"note:{rid}")
+            db.add(note)
+        note.kind = "note" if p.text.strip() else "cleared_note"
+        note.data = {"text": p.text.strip(), "version": p.version + 1, "rid": rid}
+        return note.data
+
+
+@app.get("/api/notes")
+async def notes(uid=Depends(identity), before: int | None = None):
+    async with Session() as db:
+        note = aliased(Event)
+        rows = await db.execute(
+            select(Event, note.data["text"].as_string())
+            .join(note, note.data["rid"].as_integer() == Event.id)
+            .where(
+                Event.kind == "reading",
+                Event.uid == uid,
+                note.kind == "note",
+                note.uid == uid,
+                Event.id < before if before is not None else True,
+            )
+            .order_by(Event.id.desc())
+            .limit(50)
+        )
+        return [dict(reading(e), note=text) for e, text in rows]
 
 
 @app.post("/api/bonus")

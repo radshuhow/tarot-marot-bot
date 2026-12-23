@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { Account, Reading, dayLabel, haptic, requestKey } from "./client";
+import { LibraryLink } from "./diary";
 
 export const dailyCard = "Карта дня";
 export const horoscope = "Гороскоп";
@@ -35,89 +36,151 @@ export function locked(m: Account, spread: string) {
   );
 }
 
+function suggestion(m: Account) {
+  const focus = m.profile.focus;
+  if (!focus) return;
+  let group = m.focuses[focus];
+  let list = m.questions[group] || [];
+  if (focus === "love") {
+    if (m.profile.status === "После расставания" && m.questions[m.focuses.ex]) {
+      group = m.focuses.ex;
+      list = m.questions[group];
+    } else if (m.profile.status === "Без отношений") {
+      list = list.filter((q) => /встречу|привлечь|будущая любовь/.test(q));
+    } else if (["В браке", "В отношениях"].includes(m.profile.status || "")) {
+      list = list.filter((q) =>
+        /наших отношений|эти отношения|наши отношения|чувствует/.test(q),
+      );
+    }
+  }
+  if (!list.length) return;
+  const fresh = list.filter((q) => !m.history.some((r) => r.question === q));
+  const options = fresh.length ? fresh : list;
+  const editorial = options.filter((q) => m.book_questions.includes(q));
+  const pool = editorial.length ? editorial : options;
+  return {
+    group,
+    question: pool[Math.floor(Date.parse(m.today) / 86400000) % pool.length],
+  };
+}
+
 export function Home({
   m,
   start,
   bonus,
+  pick,
+  library,
 }: {
   m: Account;
   start: (s: string) => void;
   bonus: () => void;
+  pick: (q: string) => void;
+  library: () => void;
 }) {
   const opened = m.daily[dailyCard]?.cards[0];
+  const recommended = suggestion(m);
   return (
-    <div className="home">
-      <div className="hero">
-        <div className="sky-art" aria-hidden="true" />
-        <div className="date-line">{dayLabel(m.today, true)}</div>
-        <div className="fan" aria-hidden="true">
-          <img src="/back.svg" alt="" />
-          <img src="/back.svg" alt="" />
-          <img
-            src={opened?.id != null ? `/cards/${opened.id}.svg` : "/back.svg"}
-            alt=""
-          />
-          <i />
-          <i />
-          <i />
-          <i />
-        </div>
-        <div className="hero-copy">
-          <h1>{dailyCard}</h1>
-          <p>
-            {opened
-              ? `${opened.name} · Ваш расклад сохранён`
-              : "Одна карта — подсказка на сегодня"}
-          </p>
-          <button className="primary" onClick={() => start(dailyCard)}>
-            <Sparkles />
-            {opened ? "Открыть карту" : "Выбрать карту"}
-          </button>
-        </div>
-      </div>
-      <div className="practices">
-        <h2>Мои практики</h2>
-        <div className="practice-list">
-          {practices.map(([title, subtitle, Icon], i) => {
-            const premium = i !== 0 && locked(m, title);
-            return (
-              <button
-                className={`practice p${i}`}
-                key={title}
-                onClick={() => start(title)}
-              >
-                <span className="emblem">
-                  <Icon />
-                </span>
-                <span>
-                  <strong>{title}</strong>
-                  <small>{m.daily[title] ? "Открыть прогноз" : subtitle}</small>
-                </span>
-                {premium ? (
-                  <span className="tag">
-                    <LockKeyhole size={12} /> Premium
-                  </span>
-                ) : (
-                  <ChevronRight />
-                )}
-              </button>
-            );
-          })}
-        </div>
-        <button className="bonus" disabled={m.bonus_claimed} onClick={bonus}>
-          <Gift />
+    <>
+      {(m.profile.name || m.portrait) && (
+        <div className="hello">
           <span>
-            <strong>{m.bonus_claimed ? "Бонус получен" : "Бонус дня"}</strong>
-            <small>
-              {m.bonus_claimed
-                ? "Следующий — завтра"
-                : "+1 запрос на любой доступный расклад"}
-            </small>
+            Здравствуйте{m.profile.name ? `, ${m.profile.name}` : ""}!
           </span>
-          {m.bonus_claimed ? <Check /> : <b>Забрать</b>}
-        </button>
+          {m.portrait && (
+            <small>
+              {m.portrait.sign} · {m.portrait.element}
+            </small>
+          )}
+        </div>
+      )}
+      <div className="home">
+        <div className="hero">
+          <div className="sky-art" aria-hidden="true" />
+          <div className="date-line">{dayLabel(m.today, true)}</div>
+          <div className="fan" aria-hidden="true">
+            <img src="/back.svg" alt="" />
+            <img src="/back.svg" alt="" />
+            <img
+              src={opened?.id != null ? `/cards/${opened.id}.svg` : "/back.svg"}
+              alt=""
+            />
+            <i />
+            <i />
+            <i />
+            <i />
+          </div>
+          <div className="hero-copy">
+            <h1>{dailyCard}</h1>
+            <p>
+              {opened
+                ? `${opened.name} · Ваш расклад сохранён`
+                : "Одна карта — подсказка на сегодня"}
+            </p>
+            <button className="primary" onClick={() => start(dailyCard)}>
+              <Sparkles />
+              {opened ? "Открыть карту" : "Выбрать карту"}
+            </button>
+          </div>
+        </div>
+        <div className="practices">
+          {recommended && (
+            <button
+              className="suggest"
+              onClick={() => pick(recommended.question)}
+            >
+              <span>
+                <small>Для вас · {recommended.group}</small>
+                <strong>{recommended.question}</strong>
+              </span>
+              <ArrowRight />
+            </button>
+          )}
+          <h2>Мои практики</h2>
+          <div className="practice-list">
+            {practices.map(([title, subtitle, Icon], i) => {
+              const premium = i !== 0 && locked(m, title);
+              return (
+                <button
+                  className={`practice p${i}`}
+                  key={title}
+                  onClick={() => start(title)}
+                >
+                  <span className="emblem">
+                    <Icon />
+                  </span>
+                  <span>
+                    <strong>{title}</strong>
+                    <small>
+                      {m.daily[title] ? "Открыть прогноз" : subtitle}
+                    </small>
+                  </span>
+                  {premium ? (
+                    <span className="tag">
+                      <LockKeyhole size={12} /> Premium
+                    </span>
+                  ) : (
+                    <ChevronRight />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          <button className="bonus" disabled={m.bonus_claimed} onClick={bonus}>
+            <Gift />
+            <span>
+              <strong>{m.bonus_claimed ? "Бонус получен" : "Бонус дня"}</strong>
+              <small>
+                {m.bonus_claimed
+                  ? "Следующий — завтра"
+                  : "+1 запрос на любой доступный расклад"}
+              </small>
+            </span>
+            {m.bonus_claimed ? <Check /> : <b>Забрать</b>}
+          </button>
+          <LibraryLink open={library} />
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -460,7 +523,13 @@ export function Deck({
   );
 }
 
-export function Interpretation({ r }: { r: Reading }) {
+export function Interpretation({
+  r,
+  learn,
+}: {
+  r: Reading;
+  learn: (id: number) => void;
+}) {
   return (
     <article>
       <p className="kicker">
@@ -472,14 +541,20 @@ export function Interpretation({ r }: { r: Reading }) {
           {r.cards.map((c, i) => (
             <figure key={c.name}>
               {r.cards.length > 1 && <small>{c.position}</small>}
-              <div className="flip" style={{ animationDelay: `${i * 110}ms` }}>
+              <button
+                className="flip"
+                aria-label={`Значение: ${c.name}`}
+                disabled={c.id == null}
+                onClick={() => c.id != null && learn(c.id)}
+                style={{ animationDelay: `${i * 110}ms` }}
+              >
                 <img src="/back.svg" className="reverse" alt="" />
                 <img
                   alt={c.name}
                   style={{ transform: c.reversed ? "rotate(180deg)" : "" }}
                   src={c.id != null ? `/cards/${c.id}.svg` : "/back.svg"}
                 />
-              </div>
+              </button>
               <figcaption>{c.name}</figcaption>
               {(r.cards.length === 1 || !r.sections) && (
                 <small>
@@ -490,6 +565,11 @@ export function Interpretation({ r }: { r: Reading }) {
             </figure>
           ))}
         </div>
+      )}
+      {!!r.cards.length && (
+        <p className="note">
+          Нажмите на карту, чтобы изучить её значение бесплатно
+        </p>
       )}
       {r.source === "local" && r.cards.length > 0 && (
         <p className="note">

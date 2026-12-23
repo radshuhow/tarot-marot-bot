@@ -1,6 +1,7 @@
 """Browser release checks on an isolated database, never on a configured server."""
 
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -101,12 +102,51 @@ def exercise(browser, url):
         page.screenshot(path=OUT / f"{name}.png", animations="disabled")
 
     page.goto(url)
+    page.get_by_text("Давайте знакомиться").wait_for()
+    shot("welcome")
+    click("Начать анкету")
+    page.get_by_label("Как к вам обращаться?").fill("Алиса")
+    click("Дальше")
+    click("Женский")
+    page.get_by_label("Когда вы родились?").fill("1995-02-15")
+    click("Дальше")
+    click("Без отношений")
+    page.reload()
+    page.get_by_text("Что сейчас важнее всего?").wait_for()
+    shot("topics")
+    page.set_viewport_size({"width": 320, "height": 740})
+    shot("topics-320")
+    click("Любовь и отношения")
+    click("Русский")
+    page.get_by_text("Какой у вас часовой пояс?").wait_for()
+    click("Дальше")
+    click("Без напоминаний")
+    page.get_by_text("Всё верно?").wait_for()
+    shot("review")
+    page.set_viewport_size({"width": 390, "height": 844})
+    click("Сохранить профиль")
+    page.get_by_text("Здравствуйте, Алиса!").wait_for()
+    expect(page.locator(".suggest strong")).to_have_text(
+        re.compile("встречу|привлечь|будущая любовь", re.I)
+    )
     page.get_by_text("Выбрать карту", exact=True).wait_for()
     shot("home")
     for w, h in [(1366, 855), (320, 740)]:
         page.set_viewport_size({"width": w, "height": h})
         shot(f"home-{w}")
     page.set_viewport_size({"width": 390, "height": 844})
+    page.locator(".suggest").click()
+    page.get_by_text("Одна карта", exact=True).wait_for()
+    click("Сегодня")
+    click("Библиотека карт")
+    expect(page.locator(".library-grid button")).to_have_count(78)
+    click("Старшие")
+    expect(page.locator(".library-grid button")).to_have_count(22)
+    page.get_by_role("searchbox").fill("звезда")
+    click("Звезда")
+    page.get_by_text("Карта в повседневной жизни").wait_for()
+    shot("library")
+    click("Сегодня")
     click("Выбрать карту")
     click("Перемешать")
     page.get_by_role("button", name="Карта 1", exact=True).click()
@@ -115,6 +155,16 @@ def exercise(browser, url):
     page.get_by_text("Совет на день", exact=True).wait_for()
     answer = page.locator(".insight").inner_text()
     shot("reading")
+    page.get_by_label("Текст заметки").fill("Сегодня попробую сделать первый шаг.")
+    page.locator("button.flip").click()
+    page.get_by_text("Карта в повседневной жизни").wait_for()
+    page.get_by_role("button", name="Назад", exact=True).click()
+    expect(page.get_by_label("Текст заметки")).to_have_value(
+        "Сегодня попробую сделать первый шаг."
+    )
+    click("Сохранить заметку")
+    page.get_by_text("Заметка сохранена", exact=True).wait_for()
+    shot("reflection")
     click("Сохранить")
     page.get_by_text("В избранном", exact=True).wait_for()
     page.reload()
@@ -122,6 +172,13 @@ def exercise(browser, url):
     assert page.locator(".insight").inner_text() == answer
     click("История")
     shot("history")
+    click("Заметки")
+    page.get_by_role("searchbox").fill("первый шаг")
+    page.locator(".journal").click()
+    expect(page.get_by_label("Текст заметки")).to_have_value(
+        "Сегодня попробую сделать первый шаг."
+    )
+    page.get_by_role("button", name="Назад", exact=True).click()
     click("Избранное")
     page.locator(".journal").click()
     click("В избранном")
@@ -147,7 +204,11 @@ def exercise(browser, url):
     expect(page.locator("figure")).to_have_count(3)
     shot("three")
     click("Профиль")
+    page.get_by_text("Водолей", exact=True).wait_for()
     shot("profile")
+    page.locator("[name=birth]").fill("")
+    click("Сохранить профиль")
+    page.get_by_text("Профиль сохранён", exact=True).wait_for()
     click("Управление")
     page.get_by_text("Пользователи", exact=False).wait_for()
     shot("admin")
@@ -168,6 +229,15 @@ def exercise(browser, url):
     click("Показать результат")
     page.get_by_text("Луна в знаке", exact=False).wait_for()
     shot("sky")
+    page.goto(url + "/?page=today")
+    expect(page.locator(".insight")).to_have_text(
+        answer.replace("\n", " "), use_inner_text=True
+    )
+    page.goto(url + "/?page=profile")
+    click("Пройти анкету заново")
+    click("Сразу к картам")
+    page.get_by_text("Здравствуйте, Алиса!").wait_for()
+    assert not errors, errors
     page.close()
 
 
