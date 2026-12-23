@@ -200,6 +200,31 @@ async def test_free_open_question(app, monkeypatch):
         assert await db.scalar(select(Event).filter_by(kind="payment_credit"))
 
 
+async def test_free_clarify_keeps_context_and_credit_pays(app, monkeypatch):
+    c, uid, provider = app
+    monkeypatch.setattr(settings, "free_unlimited_readings", True)
+    result = (
+        await c.post("/api/read", json=spread(free_summary=True, question="Своя тема?"))
+    ).json()
+    rid = result["reading_id"]
+    ask = {"mode": "clarify", "followup": "А если всё пойдёт не так?", "consent": True}
+    first = (await c.post(f"/api/gpt/{rid}", json=ask)).json()
+    assert first["insights"] and first["insights"][-1]["followup"] == ask["followup"]
+    sent = provider.await_args.args[0].decode()
+    assert "previous_answer" in sent and "Суть" in sent
+
+    monkeypatch.setattr(settings, "free_unlimited_readings", False)
+    again = {"mode": "clarify", "followup": "И что делать потом?", "consent": True}
+    assert (await c.post(f"/api/gpt/{rid}", json=again)).status_code == 402
+    await bot.paid(await checkout(uid, "GPT_CREDIT"))
+    paid = (await c.post(f"/api/gpt/{rid}", json=again)).json()
+    assert paid["insights"][-1]["followup"] == again["followup"]
+    assert provider.await_count == 3
+    assert (
+        await c.post(f"/api/gpt/{rid}", json={**again, "followup": "Ещё один?"})
+    ).status_code == 402
+
+
 async def test_trial_summary(app, monkeypatch):
     c, uid, provider = app
     monkeypatch.setattr(settings, "free_unlimited_readings", True)

@@ -503,6 +503,7 @@ async def insight(rid: int, request: Insight, uid: TelegramID):
             rid=rid,
             mode=request.mode,
             followup=question,
+            free=user.plan == "FREE" and request.mode == "clarify",
         )
     return reading(await gpt.run(ticket))
 

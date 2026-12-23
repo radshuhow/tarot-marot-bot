@@ -33,7 +33,7 @@ TASKS = {
     "spread": "Answer the question through the cards as one short story, then one doable step.",
     "synthesis": "Go one level deeper: connect two symbols, name the tension, offer another angle.",
     "steps": "Give a realistic plan; action must be three brief numbered steps.",
-    "clarify": "Answer the follow-up using the same symbols, without a new draw.",
+    "clarify": "Answer the follow-up using the same symbols, the previous answer and the person's new details, without a new draw.",
 }
 INSTRUCTIONS = (
     "You are a tarot reader replying to a friend. Write in the supplied language, like a real person: "
@@ -106,6 +106,10 @@ def prepare(profile, reading, mode, followup=""):
     }
     if followup:
         data["follow_up"] = followup
+    if mode == "clarify":
+        context = str(reading.get("context") or "").strip()
+        if context:
+            data["previous_answer"] = context[:1200]
     if not data["question"] and profile.get("focus") in FOCUS:
         data["topic"] = FOCUS[profile["focus"]]
     limit = (

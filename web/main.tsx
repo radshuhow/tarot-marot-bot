@@ -363,7 +363,11 @@ function Shell({
             await new Promise((resolve) => setTimeout(resolve, ms));
             await refresh();
             const next = client.getQueryData<Account>(["me"]);
-            if (next?.plan === plan && next.expires !== m.expires) {
+            const activated =
+              plan === "GPT_CREDIT"
+                ? next?.free_summary
+                : next?.plan === plan && next.expires !== m.expires;
+            if (activated) {
               notify("Тариф активирован");
               window.scrollTo(0, 0);
               return;
@@ -547,6 +551,7 @@ function Shell({
                 notify={notify}
                 plans={() => plans({ gpt: true })}
                 support={support}
+                pay={invoice}
               />
               {showNote && (
                 <Reflection m={m} r={result} run={run} notify={notify} />

@@ -112,9 +112,9 @@ async def ready(db):
 
 
 async def free_available(db, user):
-    if user.plan != "FREE" or not settings.free_unlimited_readings:
+    if user.plan != "FREE":
         return False
-    # A paid credit unlocks one extra question; the shared budget still applies.
+    # A paid credit unlocks one extra answer even after the test period ends.
     credit = await db.scalar(
         select(Event.id)
         .filter_by(uid=user.id)
@@ -126,6 +126,8 @@ async def free_available(db, user):
     )
     if credit:
         return True
+    if not settings.free_unlimited_readings:
+        return False
     return not await db.scalar(
         select(Event.id)
         .filter_by(uid=user.id)
@@ -143,6 +145,17 @@ async def status(db, user):
         **await allowance(db, user, today_for(user)),
         "ready": await ready(db),
     }
+
+
+def medium_context(data):
+    """Previous Medium answer, so a follow-up stays inside the same reading."""
+    insights = data.get("insights") or []
+    sections = (
+        insights[-1].get("sections", []) if insights else data.get("summary") or []
+    )
+    return " · ".join(
+        f"{s.get('title', '')}: {s.get('text', '')}" for s in sections
+    )[:1200]
 
 
 @dataclass(frozen=True)
@@ -172,16 +185,21 @@ async def reserve(
     today = today_for(user)
     quota = await allowance(db, user, today)
     if free:
-        if (
-            mode != "spread"
-            or not rid
-            or reading["spread"] != "Три карты"
-            or not await free_available(db, user)
+        original = await db.get(Event, rid) if rid else None
+        if not (
+            original is not None
+            and original.kind == "reading"
+            and original.uid == user.id
         ):
-            raise HTTPException(403, "Бесплатный разбор сегодня недоступен.")
-        original = await db.get(Event, rid)
-        if original.kind != "reading" or original.uid != user.id:
             raise HTTPException(403, "Расклад не найден.")
+        answered = bool(
+            original.data.get("summary") or original.data.get("insights")
+        )
+        allowed = (
+            mode == "spread" and reading.get("spread") == "Три карты"
+        ) or (mode == "clarify" and bool(followup) and answered)
+        if not allowed:
+            raise HTTPException(403, "Бесплатный ответ Медиуму недоступен.")
         if not await free_available(db, user):
             raise HTTPException(402, "Оплатите один ответ Медиума.")
     elif not quota["paid"]:
@@ -201,9 +219,12 @@ async def reserve(
             "Лимит попыток исчерпан. Помощь доступна в профиле в разделе «Поддержка».",
         )
     try:
+        payload = {**reading, "facts": {}} if free else reading
+        if mode == "clarify":
+            payload = {**payload, "context": medium_context(reading)}
         content = gateway.prepare(
             {} if free else user.profile,
-            {**reading, "facts": {}} if free else reading,
+            payload,
             mode,
             followup,
         )

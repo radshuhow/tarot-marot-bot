@@ -264,6 +264,7 @@ export function Insights({
   notify,
   plans,
   support,
+  pay,
 }: {
   m: Account;
   reading: Reading;
@@ -272,8 +273,12 @@ export function Insights({
   notify: (v: string) => void;
   plans: () => void;
   support: () => void;
+  pay?: (plan: string) => void;
 }) {
-  const [mode, select] = useState<InsightMode>();
+  const freeRun = m.plan === "FREE" && !!reading.summary?.length;
+  const [mode, select] = useState<InsightMode | undefined>(
+    freeRun ? "clarify" : undefined,
+  );
   const [question, write] = useState("");
   const [consent, allow] = useState(false);
   const [waiting, wait] = useState(false);
@@ -300,11 +305,13 @@ export function Insights({
     );
   const available = (Object.keys(modes) as InsightMode[]).filter(
     (k) =>
+      (m.unlimited || (freeRun && k === "clarify")) &&
       answers.filter((a) => a.mode === k).length < (k === "clarify" ? 3 : 1),
   );
-  if (!answers.length && !m.unlimited) return null;
+  const canAsk = m.unlimited || freeRun;
+  if (!answers.length && !canAsk) return null;
   function send() {
-    if (!mode || !consent || same || !m.ai || waiting) return;
+    if (!mode || !consent || same || !(m.ai || freeRun) || waiting) return;
     run(async () => {
       wait(true);
       try {
@@ -314,7 +321,7 @@ export function Insights({
           consent,
         });
         show(next);
-        select(undefined);
+        select(freeRun ? "clarify" : undefined);
         write("");
         allow(false);
         haptic();
@@ -371,31 +378,39 @@ export function Insights({
           </button>
         </details>
       ))}
-      {m.unlimited &&
+      {canAsk &&
         !!available.length &&
-        (m.ai ? (
+        (m.ai || freeRun ? (
           <>
             <small className="gold">
-              {status(m)}. Каждый вариант ниже — один отдельный ответ.
+              {freeRun
+                ? m.free_summary
+                  ? "Уточняющий вопрос по этому раскладу."
+                  : m.gpt_credit_price
+                    ? `Уточняющий вопрос — ${m.gpt_credit_price} ★ (~49 ₽) за вопрос.`
+                    : status(m)
+                : `${status(m)}. Каждый вариант ниже — один отдельный ответ.`}
             </small>
-            <div className="oracle-modes">
-              {available.map((k) => {
-                const Icon = modes[k].icon;
-                return (
-                  <button
-                    key={k}
-                    aria-pressed={k === mode}
-                    onClick={() => {
-                      select(k === mode ? undefined : k);
-                      allow(false);
-                    }}
-                  >
-                    <Icon />
-                    {modes[k].title}
-                  </button>
-                );
-              })}
-            </div>
+            {!freeRun && (
+              <div className="oracle-modes">
+                {available.map((k) => {
+                  const Icon = modes[k].icon;
+                  return (
+                    <button
+                      key={k}
+                      aria-pressed={k === mode}
+                      onClick={() => {
+                        select(k === mode ? undefined : k);
+                        allow(false);
+                      }}
+                    >
+                      <Icon />
+                      {modes[k].title}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             {mode && (
               <div className="oracle-options">
                 <p>{modes[mode].hint}</p>
@@ -430,6 +445,15 @@ export function Insights({
                       из 3.
                     </small>
                   </>
+                )}
+                {freeRun && !m.free_summary && m.gpt_credit_price && pay && (
+                  <button
+                    type="button"
+                    className="secondary full"
+                    onClick={() => pay("GPT_CREDIT")}
+                  >
+                    Оплатить {m.gpt_credit_price} ★ (~49 ₽) и задать вопрос
+                  </button>
                 )}
                 {same ? (
                   <small>
