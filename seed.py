@@ -1,52 +1,26 @@
-import asyncio, json
-from sqlalchemy.dialects.postgresql import insert
-from models import Session, Item
+import asyncio
 
-major = "Шут|Маг|Верховная Жрица|Императрица|Император|Иерофант|Влюблённые|Колесница|Сила|Отшельник|Колесо Фортуны|Справедливость|Повешенный|Смерть|Умеренность|Дьявол|Башня|Звезда|Луна|Солнце|Суд|Мир".split(
-    "|"
-)
-themes = "новое начало|инициатива|интуиция|забота|границы|традиции|выбор|движение|выдержка|уединение|перемены|честность|новый взгляд|завершение|баланс|зависимость|освобождение|надежда|неясность|радость|переоценка|целостность".split(
-    "|"
-)
-deck = dict(zip(major, themes))
-for suit, area in zip(
-    "Жезлов Кубков Мечей Пентаклей".split(), "действия эмоции мысли ресурсы".split()
-):
-    for rank, theme in zip(
-        "Туз Двойка Тройка Четвёрка Пятёрка Шестёрка Семёрка Восьмёрка Девятка Десятка Паж Рыцарь Королева Король".split(),
-        "импульс выбор сотрудничество пауза конфликт обмен оценка практика зрелость итог любопытство решимость понимание мастерство".split(),
-    ):
-        deck[f"{rank} {suit}"] = f"{area} · {theme}"
-catalog = dict(
-    deck=deck,
-    questions=json.load(open("questions.json")),
-    plans={
-        k: dict(limit=n, rub=p)
-        for k, n, p in zip(
-            ["FREE", "BASIC", "PREMIUM", "VIP"], [3, 1, 3, 10], [0, 200, 455, 1000]
-        )
-    },
-    spreads={
-        "Одна карта": ["Ситуация"],
-        "Три карты": ["Прошлое", "Настоящее", "Будущее"],
-        "Пять карт": ["Ситуация", "Скрытое", "Препятствия", "Развитие", "Совет"],
-        "Да или нет": ["Ответ"],
-        "Отношения": ["Чувства", "Партнёр", "Сила", "Сложности", "Перспективы"],
-        "Неделя": "Пн Вт Ср Чт Пт Сб Вс".split(),
-        "Карта дня": ["Тема дня"],
-        "Гороскоп": [],
-        "Нумерология": [],
-        "Совместимость": [],
-    },
-)
+from catalog import QUESTION_ALIASES, catalog
+from models import Base, Item, Session, engine, insert, local
 
 
 async def seed():
+    if local:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
     async with Session.begin() as db:
         for name, data in catalog.items():
             await db.execute(
                 insert(Item).values(name=name, data=data).on_conflict_do_nothing()
             )
+        # Upgrade only the original labels, preserving admin additions and order.
+        row = await db.get(Item, "questions", with_for_update=True)
+        updated = {
+            group: list(dict.fromkeys(QUESTION_ALIASES.get(q, q) for q in questions))
+            for group, questions in row.data.items()
+        }
+        if updated != row.data:
+            row.data = updated
 
 
 if __name__ == "__main__":

@@ -1,25 +1,61 @@
-from sky import calculate
-from rewards import reward
-import time, secrets, random
-from datetime import datetime, timezone, date, timedelta
+import asyncio
+import secrets
+import time
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-from fastapi import FastAPI, HTTPException, Depends, Header
-from fastapi.staticfiles import StaticFiles
+
+from aiogram.exceptions import TelegramAPIError
 from aiogram.utils.web_app import safe_parse_webapp_init_data
-from pydantic import BaseModel, Field
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, StrictInt
 from redis.asyncio import Redis
-from sqlalchemy import select, func
-from sqlalchemy.dialects.postgresql import insert
-from models import Session, settings, Item, User, Event
+from redis.exceptions import RedisError
+from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
+
+from catalog import BASIC, CARD_IDS, DAILY, QUESTION_ALIASES, ROOT
 from gateway import interpret
+from models import Event, Item, Session, User, insert, local, settings
+from readings import QUESTIONS, from_book, offline
+from rewards import reward
+from sky import calculate
 
-app = FastAPI()
-cache = Redis.from_url(settings.redis_url)
+app = FastAPI(title=settings.brand, docs_url=None, redoc_url=None, openapi_url=None)
+cache = None if local else Redis.from_url(settings.redis_url, socket_timeout=3)
+local_limits = Counter()
+minute = 0
 
 
-async def identity(authorization: str = Header("")):
+@app.middleware("http")
+async def private_data(request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/") or request.url.path in ("/", "/index.html"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.exception_handler(RedisError)
+@app.exception_handler(SQLAlchemyError)
+async def unavailable(request, exc):
+    return JSONResponse(
+        {"detail": "Сервис временно недоступен. Повторите попытку позже."},
+        status_code=503,
+    )
+
+
+async def identity(request: Request, authorization: str = Header("")):
+    global minute
     if settings.mode == "test":
+        if request.client is None or request.client.host not in (
+            "127.0.0.1",
+            "::1",
+            "testclient",
+        ):
+            raise HTTPException(403, "Тестовый режим доступен только локально")
         uid = 1
     else:
         try:
@@ -32,53 +68,125 @@ async def identity(authorization: str = Header("")):
             uid = data.user.id
         except Exception:
             raise HTTPException(401, "Откройте приложение заново в Telegram")
-    key = f"rate:{uid}:{int(time.time() / 60)}"
-    if await cache.incr(key) > 90:
+    window = int(time.time() / 60)
+    if local:
+        if window != minute:
+            minute = window
+            local_limits.clear()
+        local_limits[uid] += 1
+        count = local_limits[uid]
+    else:
+        key = f"rate:{uid}:{window}"
+        async with cache.pipeline() as pipe:
+            count, _ = await pipe.incr(key).expire(key, 65).execute()
+    if count > 90:
         raise HTTPException(429, "Слишком много запросов")
-    await cache.expire(key, 65)
     return uid
 
 
 async def account(db, uid):
     await db.execute(insert(User).values(id=uid).on_conflict_do_nothing())
     u = await db.get(User, uid, with_for_update=True)
-    if u.expires and u.expires <= datetime.now(timezone.utc):
-        u.plan = "FREE"
+    if u.expires:
+        if not u.expires.tzinfo:
+            u.expires = u.expires.replace(tzinfo=timezone.utc)
+        if u.expires <= datetime.now(timezone.utc):
+            u.plan, u.expires = "FREE", None
     return u
 
 
-def period(u):
-    now = datetime.now(ZoneInfo(u.profile.get("zone", "UTC")))
-    return now.strftime("%Y-%m" if u.plan == "FREE" else "%Y-%m-%d")
+def today_for(u):
+    return datetime.now(ZoneInfo(u.profile.get("zone", "UTC"))).date()
 
 
-async def available(db, u):
+async def set_zone(db, u, zone):
+    if "zone" not in u.profile:
+        # Existing accounts with prior usage already operate on UTC.
+        used = await db.scalar(
+            select(Event.id)
+            .where(
+                Event.uid == u.id,
+                Event.kind.in_(["reading", "pending", "bonus", "debit"]),
+            )
+            .limit(1)
+        )
+        u.profile = {**u.profile, "zone": "UTC" if used else zone}
+
+
+def period(u, today):
+    return today.strftime("%Y-%m" if u.plan == "FREE" else "%Y-%m-%d")
+
+
+async def balances(db, u, today):
     cap = (await db.get(Item, "plans")).data[u.plan]["limit"]
     spent = await db.scalar(
         select(func.count())
         .select_from(Event)
         .filter_by(uid=u.id, kind="debit")
         .where(
-            Event.data["period"].as_string() == period(u),
+            Event.data["period"].as_string() == period(u, today),
             Event.data["fund"].as_string() == "plan",
         )
     )
-    return max(0, cap - spent)
+    # Holds expire even after a process crash; only completed readings create debits.
+    holds = await db.scalars(select(Event).filter_by(uid=u.id, kind="pending"))
+    funds = dict(plan=cap - spent, bonus=u.bonus, purchased=u.purchased)
+    for hold in holds:
+        if hold.data["until"] <= time.time():
+            continue
+        fund = hold.data["fund"]
+        if fund in funds and (
+            fund != "plan" or hold.data["period"] == period(u, today)
+        ):
+            funds[fund] -= 1
+    return {k: max(0, v) for k, v in funds.items()}
+
+
+def reading(e):
+    data = dict(e.data, reading_id=e.id)
+    data["cards"] = [
+        dict(c, id=CARD_IDS.get(c["name"], c.get("id"))) for c in data.get("cards", [])
+    ]
+    return data
 
 
 @app.get("/api/health")
 async def health():
     async with Session() as db:
-        return {
-            "ready": await cache.ping()
-            and await db.scalar(select(func.count()).select_from(Item)) == 4
-        }
+        names = set(await db.scalars(select(Item.name)))
+        ready = (local or await cache.ping()) and {
+            "deck",
+            "questions",
+            "plans",
+            "spreads",
+        } <= names
+        ready = ready and (ROOT / "web/dist/index.html").is_file()
+        ready = ready and (settings.mode == "test" or bool(settings.bot_token))
+        return JSONResponse({"ready": ready}, status_code=200 if ready else 503)
 
 
 @app.get("/api/me")
-async def me(uid=Depends(identity)):
+async def me(uid=Depends(identity), x_timezone: str = Header("")):
     async with Session.begin() as db:
         u = await account(db, uid)
+        if x_timezone and "zone" not in u.profile:
+            try:
+                ZoneInfo(x_timezone)
+            except (ValueError, ZoneInfoNotFoundError):
+                raise HTTPException(422, "Неизвестный часовой пояс")
+            await set_zone(db, u, x_timezone)
+        today = today_for(u)
+        funds = await balances(db, u, today)
+        today_readings = await db.scalars(
+            select(Event).where(
+                Event.uid == uid,
+                Event.kind == "reading",
+                Event.key.in_([f"{uid}:{s}:{today}" for s in DAILY]),
+            )
+        )
+        favorites = await db.scalars(
+            select(Event.key).filter_by(uid=uid, kind="favorite")
+        )
         history = await db.scalars(
             select(Event)
             .filter_by(uid=uid, kind="reading")
@@ -91,27 +199,39 @@ async def me(uid=Depends(identity)):
             if settings.bot_name
             else "",
             test=settings.mode == "test",
+            demo_plans=local and settings.mode == "test",
             admin=uid in settings.admin_ids,
             profile=u.profile,
             plan=u.plan,
-            left=await available(db, u) + u.bonus + u.purchased,
-            history=[dict(**e.data, date=e.created, reading_id=e.id) for e in history],
-            stars=settings.stars,
+            expires=u.expires,
+            today=str(today),
+            funds=funds,
+            left=sum(funds.values()),
+            daily={e.data["spread"]: reading(e) for e in today_readings},
+            bonus_claimed=bool(
+                await db.scalar(select(Event.id).filter_by(key=f"bonus:{uid}:{today}"))
+            ),
+            favorites=[int(key.split(":")[1]) for key in favorites],
+            history=[dict(reading(e), date=e.created) for e in history],
+            stars=settings.stars if settings.mode != "test" and not local else {},
+            ai=bool(settings.ai_key) and settings.mode != "test",
+            book_questions=list(QUESTIONS),
+            basic_spreads=sorted(BASIC),
             **{
                 i.name: i.data
                 for i in await db.scalars(select(Item))
-                if i.name != "deck"
+                if i.name in ("spreads", "plans", "questions")
             },
         )
 
 
 class Profile(BaseModel):
-    name: str = Field(max_length=64)
-    gender: str = ""
-    status: str = ""
+    name: str = Field(default="", max_length=64)
+    gender: str = Field(default="", max_length=64)
+    status: str = Field(default="", max_length=100)
     birth: date | None = None
-    zone: str = "UTC"
-    language: str = "ru"
+    zone: str = Field(default="UTC", max_length=64)
+    language: str = Field(default="ru", max_length=32)
     notifications: bool = False
 
 
@@ -123,18 +243,39 @@ async def profile(p: Profile, uid=Depends(identity)):
         raise HTTPException(422, "Часовой пояс")
     async with Session.begin() as db:
         u = await account(db, uid)
-        if u.profile.get("zone", p.zone) != p.zone:
+        await set_zone(db, u, p.zone)
+        if u.profile["zone"] != p.zone:
             raise HTTPException(409, "Часовой пояс уже задан")
-        u.profile = p.model_dump(mode="json")
+        if p.birth and not date(1900, 1, 1) <= p.birth <= today_for(u):
+            raise HTTPException(422, "Проверьте дату рождения")
+        u.profile = dict(p.model_dump(mode="json"), name=p.name.strip())
     return True
 
 
 class Draw(BaseModel):
     key: UUID
-    spread: str
+    spread: str = Field(max_length=64)
     question: str = Field(default="", max_length=500)
-    picks: list[int]
+    picks: list[StrictInt] = Field(max_length=7)
     partner: date | None = None
+    consent: bool = False
+
+
+async def complete(db, user, event, result, fund, billing_period):
+    event.kind, event.data = "reading", result
+    if fund != "daily":
+        if fund in ("bonus", "purchased"):
+            setattr(user, fund, getattr(user, fund) - 1)
+        db.add(
+            Event(
+                uid=user.id,
+                kind="debit",
+                data=dict(period=billing_period, fund=fund, reading=event.key),
+            )
+        )
+    await reward(db, user, "activation")
+    await db.flush()
+    return reading(event)
 
 
 @app.post("/api/read")
@@ -142,14 +283,20 @@ async def draw(d: Draw, uid=Depends(identity)):
     async with Session.begin() as db:
         u = await account(db, uid)
         cat = {i.name: i.data for i in await db.scalars(select(Item))}
-        daily = d.spread in ("Карта дня", "Гороскоп")
-        today = datetime.now(ZoneInfo(u.profile.get("zone", "UTC"))).date()
+        daily = d.spread in DAILY
+        await set_zone(db, u, "UTC")
+        today = today_for(u)
         key = f"{uid}:{d.spread}:{today}" if daily else f"{uid}:{d.key}"
         old = await db.scalar(select(Event).filter_by(key=key))
         if old:
-            for card in old.data.get("cards", []):
-                card.setdefault("id", list(cat["deck"]).index(card["name"]))
-            return dict(old.data, reading_id=old.id)
+            if old.kind == "reading":
+                return reading(old)
+            if old.data["until"] > time.time():
+                raise HTTPException(
+                    409, "Ответ ещё готовится. Повторите запрос чуть позже."
+                )
+            old.key, old.kind = None, "expired"
+            await db.flush()
         positions = cat["spreads"].get(d.spread)
         if (
             positions is None
@@ -158,32 +305,31 @@ async def draw(d: Draw, uid=Depends(identity)):
             or any(i not in range(78) for i in d.picks)
         ):
             raise HTTPException(422, "Выберите карты")
-        if (
-            u.plan in ("FREE", "BASIC")
-            and not daily
-            and d.spread not in ("Одна карта", "Три карты", "Да или нет")
-        ):
+        if u.plan in ("FREE", "BASIC") and d.spread not in BASIC:
             raise HTTPException(403, "Нужен Premium")
-        if (
-            d.question
-            and u.plan != "VIP"
-            and not any(d.question in qs for qs in cat["questions"].values())
-        ):
+        question = d.question.strip() if positions and not daily else ""
+        question = QUESTION_ALIASES.get(question, question)
+        custom = bool(question) and not any(
+            question in qs for qs in cat["questions"].values()
+        )
+        if custom and u.plan != "VIP":
             raise HTTPException(403, "Свой вопрос доступен на VIP")
+        if d.spread in ("Совместимость", "Нумерология") and not u.profile.get("birth"):
+            raise HTTPException(422, "Укажите дату рождения в профиле")
+        if d.spread == "Совместимость":
+            if not d.partner or not date(1900, 1, 1) <= d.partner <= today:
+                raise HTTPException(422, "Проверьте дату рождения партнёра")
+        elif d.partner:
+            raise HTTPException(422, "Дата партнёра нужна только для совместимости")
+        billing_period = period(u, today)
         fund = "daily"
         if not daily:
-            if await available(db, u):
-                fund = "plan"
-            elif u.bonus:
-                fund = "bonus"
-                u.bonus -= 1
-            elif u.purchased:
-                fund = "purchased"
-                u.purchased -= 1
-            else:
+            funds = await balances(db, u, today)
+            fund = next((f for f, amount in funds.items() if amount), None)
+            if not fund:
                 raise HTTPException(402, "Лимит исчерпан")
         deck = list(cat["deck"].items())
-        random.Random(secrets.randbits(256)).shuffle(deck)
+        secrets.SystemRandom().shuffle(deck)
         if d.spread == "Карта дня":
             previous = await db.scalars(
                 select(Event).where(
@@ -202,43 +348,61 @@ async def draw(d: Draw, uid=Depends(identity)):
                 deck[index], deck[other] = deck[other], deck[index]
         cards = [
             dict(
-                id=list(cat["deck"]).index(deck[i][0]),
+                id=CARD_IDS[deck[i][0]],
                 position=p,
                 name=deck[i][0],
                 theme=deck[i][1],
-                reversed=bool(secrets.randbits(1)),
+                reversed=False,
             )
             for p, i in zip(positions, d.picks)
         ]
-        if d.spread in ("Совместимость", "Нумерология") and not u.profile.get("birth"):
-            raise HTTPException(422, "Укажите дату рождения в профиле")
-        if d.spread == "Совместимость" and not d.partner:
-            raise HTTPException(422, "Нужна дата рождения партнёра")
         result = dict(
             facts=calculate(u.profile, today, d.spread, d.partner),
-            question=d.question,
+            question=question,
             spread=d.spread,
             cards=cards,
             partner=str(d.partner or ""),
             day=str(today),
         )
-        try:
-            result["answer"] = await interpret(u.profile, result)
-        except RuntimeError:
-            raise HTTPException(503, "Генерация недоступна. Запрос не списан")
-        db.add(Event(uid=uid, kind="reading", key=key, data=result))
-        if not daily:
-            db.add(
-                Event(
-                    uid=uid,
-                    kind="debit",
-                    data=dict(period=period(u), fund=fund, reading=key),
+        event = Event(uid=uid, key=key)
+        db.add(event)
+        if from_book(result):
+            return await complete(db, u, event, result, fund, billing_period)
+        if settings.mode == "test" or not settings.ai_key:
+            if custom or (settings.mode != "test" and positions and not question):
+                raise HTTPException(
+                    503, "Для своего вопроса нужен подключённый AI. Запрос не списан."
                 )
-            )
-        await reward(db, u, "activation")
-        return dict(
-            result, reading_id=(await db.scalar(select(Event.id).filter_by(key=key)))
-        )
+            offline(result)
+            return await complete(db, u, event, result, fund, billing_period)
+        if not d.consent:
+            raise HTTPException(422, "Подтвердите отправку вопроса и символов в AI")
+        for card in cards:
+            card["reversed"] = bool(secrets.randbits(1))
+        event.kind = "pending"
+        event.data = dict(fund=fund, period=billing_period, until=time.time() + 90)
+        profile_data = u.profile
+
+    # Do not hold a database connection or the user lock during either model call.
+    try:
+        result["answer"] = await asyncio.wait_for(interpret(profile_data, result), 60)
+        result["source"] = "ai"
+    except (RuntimeError, TimeoutError, asyncio.CancelledError) as exc:
+        async with Session.begin() as db:
+            await account(db, uid)
+            hold = await db.get(Event, event.id)
+            if hold.kind == "pending":
+                hold.kind, hold.key = "failed", None
+        if isinstance(exc, asyncio.CancelledError):
+            raise
+        raise HTTPException(503, "Генерация недоступна. Запрос не списан.")
+
+    async with Session.begin() as db:
+        u = await account(db, uid)
+        hold = await db.get(Event, event.id)
+        if hold.kind != "pending" or hold.data["until"] <= time.time():
+            raise HTTPException(409, "Время ожидания истекло. Запрос не списан.")
+        return await complete(db, u, hold, result, fund, billing_period)
 
 
 async def admin(uid=Depends(identity)):
@@ -257,8 +421,20 @@ async def save(rid: int, uid=Depends(identity)):
         await db.execute(
             insert(Event)
             .values(uid=uid, key=f"favorite:{rid}", kind="favorite", data=e.data)
-            .on_conflict_do_nothing()
+            .on_conflict_do_update(
+                index_elements=[Event.key], set_={"kind": "favorite"}
+            )
         )
+    return True
+
+
+@app.delete("/api/save/{rid}")
+async def unsave(rid: int, uid=Depends(identity)):
+    async with Session.begin() as db:
+        await account(db, uid)
+        entry = await db.scalar(select(Event).filter_by(uid=uid, key=f"favorite:{rid}"))
+        if entry:
+            entry.kind = "unsaved"
     return True
 
 
@@ -266,7 +442,7 @@ async def save(rid: int, uid=Depends(identity)):
 async def saved(uid=Depends(identity)):
     async with Session() as db:
         return [
-            e.data
+            dict(reading(e), reading_id=int(e.key.split(":")[1]))
             for e in await db.scalars(
                 select(Event)
                 .filter_by(uid=uid, kind="favorite")
@@ -279,7 +455,8 @@ async def saved(uid=Depends(identity)):
 async def bonus(uid=Depends(identity)):
     async with Session.begin() as db:
         u = await account(db, uid)
-        key = f"bonus:{uid}:{datetime.now(timezone.utc).date()}"
+        await set_zone(db, u, "UTC")
+        key = f"bonus:{uid}:{today_for(u)}"
         if await db.scalar(select(Event).filter_by(key=key)):
             raise HTTPException(409, "Сегодня бонус уже получен")
         u.bonus += 1
@@ -301,8 +478,24 @@ async def track(data: dict[str, str], uid=Depends(admin)):
 @app.get("/api/admin")
 async def stats(uid=Depends(admin)):
     async with Session() as db:
+        requests = await db.scalars(
+            select(Event)
+            .where(Event.kind.in_(["support", "payment_review", "refund_review"]))
+            .order_by(Event.id.desc())
+            .limit(30)
+        )
         return dict(
             users=await db.scalar(select(func.count()).select_from(User)),
+            requests=[
+                dict(
+                    id=e.id,
+                    uid=e.uid,
+                    kind=e.kind,
+                    date=e.created,
+                    text=e.data.get("text") or f"{e.data.get('stars')} Stars",
+                )
+                for e in requests
+            ],
             events=dict(
                 (
                     await db.execute(
@@ -316,23 +509,49 @@ async def stats(uid=Depends(admin)):
 @app.put("/api/admin/{name}")
 async def edit(name: str, data: dict, uid=Depends(admin)):
     async with Session.begin() as db:
+        await account(db, uid)
         if name == "questions":
-            if not all(
-                isinstance(v, list) and all(isinstance(s, str) for s in v)
-                for v in data.values()
+            if not data or not all(
+                k.strip()
+                and len(k) <= 100
+                and isinstance(v, list)
+                and v
+                and all(
+                    isinstance(s, str) and s.strip() == s and 0 < len(s) <= 500
+                    for s in v
+                )
+                and len(v) == len(set(v))
+                for k, v in data.items()
             ):
-                raise HTTPException(422)
+                raise HTTPException(
+                    422, "Проверьте категории, пустые вопросы и повторы"
+                )
         elif name == "plans":
             if set(data) != set((await db.get(Item, name)).data) or not all(
                 isinstance(v, dict)
-                and all(type(v.get(k)) == int and v[k] >= 0 for k in ["limit", "rub"])
+                and all(
+                    type(v.get(k)) is int and 0 <= v[k] <= 1000000
+                    for k in ["limit", "rub"]
+                )
                 for v in data.values()
             ):
-                raise HTTPException(422)
+                raise HTTPException(422, "Укажите целые неотрицательные цены и лимиты")
         else:
             raise HTTPException(404)
         (await db.get(Item, name)).data = data
         db.add(Event(uid=uid, kind="edit", data={"name": name}))
+    return True
+
+
+@app.post("/api/demo/plan/{plan}")
+async def demo_plan(plan: str, uid=Depends(identity)):
+    if not local or settings.mode != "test" or uid != 1:
+        raise HTTPException(404)
+    async with Session.begin() as db:
+        if plan not in (await db.get(Item, "plans")).data:
+            raise HTTPException(422, "Неизвестный тариф")
+        user = await account(db, uid)
+        user.plan, user.expires = plan, None
     return True
 
 
@@ -344,9 +563,13 @@ async def invoice(plan: str, uid=Depends(identity)):
         plan not in settings.stars
         or plan not in ("BASIC", "PREMIUM", "VIP")
         or settings.mode == "test"
+        or local
     ):
         raise HTTPException(403)
-    return await make_invoice(uid, plan)
+    try:
+        return await make_invoice(uid, plan)
+    except (TelegramAPIError, TimeoutError):
+        raise HTTPException(503, "Не удалось открыть счёт. Попробуйте позже.")
 
 
-app.mount("/", StaticFiles(directory="web/dist", html=True, check_dir=False))
+app.mount("/", StaticFiles(directory=ROOT / "web/dist", html=True, check_dir=False))

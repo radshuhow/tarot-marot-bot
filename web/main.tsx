@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   QueryClient,
@@ -6,469 +6,488 @@ import {
   useQuery,
 } from "@tanstack/react-query";
 import tg from "@twa-dev/sdk";
-import { motion } from "framer-motion";
 import {
-  Moon,
-  Sun,
-  Star,
+  Bookmark,
+  Check,
+  ChevronLeft,
+  Copy,
   History,
-  User,
-  Compass,
-  Settings,
-  ChevronRight,
+  Layers3,
+  Moon,
+  RefreshCw,
+  Sparkles,
+  UserRound,
+  X,
 } from "lucide-react";
+import {
+  Account,
+  Reading,
+  api,
+  copy,
+  haptic,
+  inTelegram,
+  requestKey,
+} from "./client";
+import { Admin, Journal, Plans, Profile } from "./account";
+import {
+  Deck,
+  Draft,
+  Home,
+  Interpretation,
+  Questions,
+  Spreads,
+  dailyCard,
+  locked,
+  questions,
+} from "./practice";
+import "@fontsource-variable/manrope";
+import "@fontsource/cormorant-garamond/cyrillic-600.css";
+import "@fontsource/cormorant-garamond/latin-600.css";
 import "./style.css";
+
 tg.ready();
-async function api(path: string, method = "GET", body?: any) {
-  const response = await fetch("/api/" + path, {
-    method,
-    headers: { Authorization: tg.initData, "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const value = await response.json();
-  if (!response.ok)
-    throw Error(
-      typeof value.detail === "string" ? value.detail : "Проверьте данные",
-    );
-  return value;
+if (inTelegram) {
+  tg.expand();
+  if (tg.isVersionAtLeast("6.9")) tg.setHeaderColor("#0d0a1b");
 }
-function Reading({ r }: { r: any }) {
+const client = new QueryClient();
+const tabs = [
+  ["Сегодня", Moon],
+  [questions, Layers3],
+  ["История", History],
+  ["Профиль", UserRound],
+] as const;
+const home = "Сегодня";
+const journal = "История";
+
+function Logo() {
   return (
-    <article>
-      <small>
-        {r.day} · {r.spread}
-      </small>
-      <h2>{r.question}</h2>
-      <div className="flex flex-wrap justify-center gap-2">
-        {r.cards.map((c: any) => (
-          <div className="face" key={c.name}>
-            <small>{c.position}</small>
-            {c.id != null && (
-              <img
-                alt={c.name}
-                style={{ transform: c.reversed ? "rotate(180deg)" : "" }}
-                src={"/cards/" + c.id + ".svg"}
-              />
-            )}
-            <small>{c.reversed ? "Перевёрнутая" : "Прямая"}</small>
-            {c.name}
-            <small>{c.theme}</small>
-          </div>
-        ))}
-      </div>
-      {Object.entries(r.facts || {}).map(([k, v]) => (
-        <p key={k}>
-          {k} · {String(v)}
-        </p>
-      ))}
-      <p>{r.answer}</p>
-    </article>
+    <svg
+      width="36"
+      height="40"
+      viewBox="0 0 42 46"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M21 1C24 16 27 20 41 23C27 26 24 30 21 45C18 30 15 26 1 23C15 20 18 16 21 1Z"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+      <path
+        d="M21 11L24 20L32 23L24 26L21 35L18 26L10 23L18 20Z"
+        fill="currentColor"
+      />
+      <circle
+        cx="21"
+        cy="23"
+        r="16"
+        stroke="currentColor"
+        strokeDasharray="2 4"
+      />
+    </svg>
   );
 }
+
 function App() {
-  const [saved, favorites] = useState<any[]>([]);
-  const {
-    data: m,
-    error,
-    refetch,
-  } = useQuery({ queryKey: ["me"], queryFn: () => api("me"), retry: false });
-  const [page, go] = useState("Сегодня"),
-    [q, ask] = useState(""),
-    [spread, choose] = useState(""),
-    [picks, set] = useState<number[]>([]),
-    [result, show] = useState<any>(),
-    [busy, wait] = useState(false),
-    [msg, tell] = useState(""),
-    [stats, report] = useState<any>(),
-    [partner, pair] = useState(""),
-    [id, request] = useState(crypto.randomUUID());
-  if (!m) return <main>{error?.message || "✦"}</main>;
-  function nav(s: string) {
-    go(s);
-    tell("");
+  const { data, error, refetch } = useQuery({
+    queryKey: ["me"],
+    queryFn: () => api<Account>("me"),
+    retry: false,
+    refetchInterval: 300000,
+  });
+  if (!data)
+    return (
+      <main className="waiting">
+        <Logo />
+        {error ? (
+          <>
+            <h2>Не удалось открыть приложение</h2>
+            <p>{error.message}</p>
+            <button className="secondary" onClick={() => refetch()}>
+              <RefreshCw />
+              Попробовать снова
+            </button>
+          </>
+        ) : (
+          <div className="skeleton" role="status" aria-label="Загрузка" />
+        )}
+      </main>
+    );
+  return (
+    <Shell
+      m={data}
+      refresh={async () => {
+        const res = await refetch();
+        return !res.error;
+      }}
+    />
+  );
+}
+
+function Shell({
+  m,
+  refresh,
+}: {
+  m: Account;
+  refresh: () => Promise<boolean>;
+}) {
+  const [stack, route] = useState<string[]>([home]);
+  const page = stack[stack.length - 1];
+  const [message, notify] = useState("");
+  const [reason, explain] = useState("");
+  const [filter, search] = useState("");
+  const [group, expand] = useState("");
+  const [question, ask] = useState("");
+  const [draft, update] = useState<Draft>();
+  const [result, show] = useState<Reading>();
+  const [favorites, toggle] = useState(false);
+  const [busy, wait] = useState(false);
+  const running = useRef(false);
+  const [needBirth, birthPrompt] = useState(false);
+  const saved = result && m.favorites.includes(result.reading_id);
+  const title = page === "Выбор карт" ? draft?.spread : page;
+  const active =
+    tabs.filter(([name]) => stack.includes(name)).at(-1)?.[0] || home;
+  useEffect(() => {
+    document.title = `${m.brand} · ${title}`;
     window.scrollTo(0, 0);
+  }, [title, m.brand]);
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => notify(""), 5200);
+    return () => clearTimeout(timer);
+  }, [message]);
+  useEffect(() => {
+    if (!inTelegram || !tg.isVersionAtLeast("6.1")) return;
+    if (page === home) {
+      tg.BackButton.hide();
+      return;
+    }
+    const handler = () => {
+      if (!running.current) back();
+    };
+    tg.BackButton.show().onClick(handler);
+    return () => {
+      tg.BackButton.offClick(handler);
+    };
+  }, [page]);
+
+  function nav(to: string, root = false) {
+    notify("");
+    if (root) birthPrompt(false);
+    route((prev) =>
+      root ? (to === home ? [home] : [home, to]) : [...prev, to],
+    );
   }
-  async function run(fn: () => Promise<void>) {
+  function back() {
+    notify("");
+    if (page === "Профиль") birthPrompt(false);
+    route((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev));
+  }
+  async function run(fn: () => Promise<void>, sync = true) {
+    if (running.current) return;
+    running.current = true;
     wait(true);
-    tell("");
+    notify("");
     try {
       await fn();
-      await refetch();
-    } catch (e: any) {
-      tell(e.message);
+      if (sync && !(await refresh()))
+        notify("Данные не обновились. Проверьте подключение.");
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Не удалось выполнить действие");
     } finally {
+      running.current = false;
       wait(false);
     }
   }
-  function start(s: string, question = "") {
-    choose(s);
-    ask(question);
-    set([]);
-    request(crypto.randomUUID());
+  function plans(text = "") {
+    explain(text);
+    if (page !== "Тарифы") nav("Тарифы");
+  }
+  function open(r: Reading) {
+    show(r);
+    nav("Результат");
+  }
+  function start(spread: string, q = "") {
+    haptic();
+    if (spread === questions) {
+      nav(questions, true);
+      return;
+    }
+    if (m.daily[spread]) {
+      open(m.daily[spread]);
+      return;
+    }
+    if (locked(m, spread)) {
+      plans("Для этой практики нужен Premium или VIP.");
+      return;
+    }
+    if (!m.left && spread !== dailyCard && spread !== "Гороскоп") {
+      plans("Запросы закончились. Карта дня и гороскоп по-прежнему доступны.");
+      return;
+    }
+    update({
+      spread,
+      question: q,
+      picks: [],
+      partner: "",
+      consent: false,
+      key: requestKey(),
+    });
+    if (["Совместимость", "Нумерология"].includes(spread) && !m.profile.birth) {
+      birthPrompt(true);
+      nav("Профиль");
+      return;
+    }
     nav("Выбор карт");
   }
-  const n = m.spreads[spread]?.length;
-  const profile = m.profile;
-  const labels: any = {
-    name: "Имя",
-    birth: "Дата рождения",
-    gender: "Пол",
-    status: "Семейное положение",
-    language: "Язык интерпретации",
-    zone: "Часовой пояс",
-  };
+  function claim() {
+    run(async () => {
+      await api("bonus", "POST");
+      haptic();
+      notify("Бонус получен · +1 запрос");
+    });
+  }
+  function submit() {
+    if (!draft) return;
+    run(async () => {
+      const reading = await api<Reading>("read", "POST", {
+        ...draft,
+        partner: draft.partner || null,
+      });
+      haptic();
+      show(reading);
+      route((prev) => [...prev.slice(0, -1), "Результат"]);
+    });
+  }
+  function invoice(plan: string) {
+    if (m.demo_plans) {
+      run(async () => {
+        await api("demo/plan/" + plan, "POST");
+        explain("");
+        notify(`Демо · выбран ${plan}`);
+      });
+      return;
+    }
+    if (!inTelegram || !tg.isVersionAtLeast("6.1")) {
+      notify("Для оплаты откройте приложение в обновлённом Telegram.");
+      return;
+    }
+    run(async () => {
+      const url = await api<string>("invoice/" + plan, "POST");
+      tg.openInvoice(url, async (status) => {
+        if (status === "paid") {
+          notify("Оплата получена. Проверяем активацию…");
+          for (const ms of [500, 1500, 3000, 5000]) {
+            await new Promise((resolve) => setTimeout(resolve, ms));
+            await refresh();
+            const next = client.getQueryData<Account>(["me"]);
+            if (next?.plan === plan && next.expires !== m.expires) {
+              notify("Тариф активирован");
+              return;
+            }
+          }
+          notify(
+            "Платёж обрабатывается. Не платите повторно. Помощь: /paysupport",
+          );
+        } else
+          notify(
+            status === "cancelled"
+              ? "Оплата отменена"
+              : status === "pending"
+                ? "Платёж в обработке"
+                : "Платёж не прошёл",
+          );
+      });
+    }, false);
+  }
   return (
     <main>
       <header>
-        <b>✧ {m.brand}</b>
-        <button onClick={() => nav("Тарифы")}>
-          {m.plan} · {m.left} ✦
+        <button
+          className="brand"
+          disabled={busy}
+          onClick={() => nav(home, true)}
+        >
+          <Logo />
+          {m.brand}
         </button>
-      </header>
-      {m.test && <small>ТЕСТОВЫЙ РЕЖИМ · БЕЗ AI И ОПЛАТЫ</small>}
-      <motion.section
-        key={page}
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-      >
-        {page === "Сегодня" ? (
-          <>
-            <div className="hero">
-              <div className="orb">☽</div>
-              <small>
-                {new Date().toLocaleDateString("ru", {
-                  day: "numeric",
-                  month: "long",
-                })}
-              </small>
-              <h1>Карта дня</h1>
-              <p>
-                Одна карта для размышления
-                <br />о сегодняшнем дне
-              </p>
-              <button className="primary" onClick={() => start("Карта дня")}>
-                Выбрать карту ✧
-              </button>
-            </div>
+        <nav aria-label="Разделы">
+          {tabs.map(([name, Icon], i) => (
             <button
-              className="row"
+              key={name}
+              aria-current={name === active ? "page" : undefined}
               disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  await api("bonus", "POST");
-                  tell("Добавлен один запрос");
-                })
-              }
-            >
-              ✦ Получить бонус дня
-            </button>
-            <h2>Мои практики</h2>
-            {["Задать вопрос", "Гороскоп", "Нумерология", "Совместимость"].map(
-              (s, i) => {
-                const Icon = [Star, Sun, Moon, Compass][i];
-                return (
-                  <button
-                    className="row"
-                    key={s}
-                    onClick={() => (i ? start(s) : nav(s))}
-                  >
-                    <Icon />
-                    {s}
-                    <ChevronRight className="ml-auto" />
-                  </button>
-                );
-              },
-            )}
-          </>
-        ) : (
-          <>
-            <button onClick={() => nav("Сегодня")}>← На главную</button>
-            <h1>{page}</h1>
-          </>
-        )}
-        {page === "Задать вопрос" && (
-          <>
-            {Object.keys(m.questions).map((k) => (
-              <details key={k}>
-                <summary>{k}</summary>
-                {m.questions[k].map((s: string) => (
-                  <button
-                    className="row"
-                    key={s}
-                    onClick={() => {
-                      ask(s);
-                      nav("Расклад");
-                    }}
-                  >
-                    {s}
-                  </button>
-                ))}
-              </details>
-            ))}
-            <input
-              placeholder="Свой вопрос · VIP"
-              onChange={(e) => ask(e.target.value)}
-            />
-            <button disabled={!q} onClick={() => nav("Расклад")}>
-              Продолжить →
-            </button>
-          </>
-        )}
-        {page === "Расклад" && (
-          <>
-            <p>{q}</p>
-            {Object.keys(m.spreads)
-              .slice(0, 6)
-              .map((s) => (
-                <button className="row" key={s} onClick={() => start(s, q)}>
-                  {s}
-                </button>
-              ))}
-          </>
-        )}
-        {page === "Выбор карт" && (
-          <>
-            <h2>{spread}</h2>
-            <p>{q}</p>
-            {spread === "Совместимость" && (
-              <label>
-                Дата рождения партнёра
-                <input type="date" onChange={(e) => pair(e.target.value)} />
-              </label>
-            )}
-            {!!n && (
-              <>
-                <p>
-                  Выбрано {picks.length} из {n} · листайте колоду →
-                </p>
-                <div className="deck">
-                  {Array.from({ length: 78 }, (_, i) => (
-                    <button
-                      aria-label={"Карта " + (i + 1)}
-                      className={picks.includes(i) ? "selected" : ""}
-                      key={i}
-                      onClick={() =>
-                        set(
-                          picks.includes(i)
-                            ? picks.filter((j) => j !== i)
-                            : picks.length < n
-                              ? [...picks, i]
-                              : picks,
-                        )
-                      }
-                    >
-                      ✧
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-            <button
-              className="primary"
-              disabled={busy || picks.length !== n}
-              onClick={() =>
-                run(async () => {
-                  show(
-                    await api("read", "POST", {
-                      key: id,
-                      question: q,
-                      spread,
-                      picks,
-                      partner:
-                        spread === "Совместимость" ? partner || null : null,
-                    }),
-                  );
-                  nav("Результат");
-                })
-              }
-            >
-              {busy ? "Читаем символы…" : "Получить ответ"}
-            </button>
-          </>
-        )}
-        {page === "Результат" && (
-          <>
-            <Reading r={result} />
-            <button
-              onClick={() =>
-                run(async () => {
-                  await api("save/" + result.reading_id, "POST");
-                  tell("В избранном");
-                })
-              }
-            >
-              ☆ Сохранить
-            </button>
-            <button
-              onClick={() =>
-                run(async () => {
-                  await navigator.clipboard.writeText(result.answer);
-                  tell("Текст скопирован");
-                })
-              }
-            >
-              Скопировать ответ
-            </button>
-            <button onClick={() => nav("Задать вопрос")}>Задать вопрос</button>
-          </>
-        )}
-        {page === "История" && (
-          <button
-            className="row"
-            onClick={() =>
-              run(async () => {
-                favorites(await api("saved"));
-                nav("Избранное");
-              })
-            }
-          >
-            ☆ Избранное
-          </button>
-        )}
-        {page === "Избранное" &&
-          (saved.length
-            ? saved.map((r, i) => <Reading r={r} key={i} />)
-            : "Нет сохранённых раскладов")}
-        {page === "История" &&
-          (m.history.length
-            ? m.history.map((r: any, i: number) => <Reading key={i} r={r} />)
-            : "Ваши расклады появятся здесь")}
-        {page === "Профиль" && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const data: any = Object.fromEntries(
-                new FormData(e.currentTarget),
-              );
-              run(async () => {
-                await api("me", "PUT", {
-                  ...data,
-                  notifications: !!data.notifications,
-                  birth: data.birth || null,
-                });
-                tell("Сохранено");
-              });
-            }}
-          >
-            {Object.keys(labels).map((k) => (
-              <label key={k}>
-                {labels[k]}
-                <input
-                  name={k}
-                  type={k === "birth" ? "date" : "text"}
-                  defaultValue={
-                    profile[k] ??
-                    (k === "zone"
-                      ? Intl.DateTimeFormat().resolvedOptions().timeZone
-                      : k === "language"
-                        ? "ru"
-                        : "")
-                  }
-                />
-              </label>
-            ))}
-            <label>
-              <input
-                style={{ width: 20 }}
-                name="notifications"
-                type="checkbox"
-                defaultChecked={profile.notifications}
-              />{" "}
-              Напоминания
-            </label>
-            {m.invite && (
-              <label>
-                Пригласить друга
-                <input readOnly value={m.invite} />
-              </label>
-            )}
-            <button className="primary">Сохранить</button>
-          </form>
-        )}
-        {page === "Тарифы" &&
-          Object.entries<any>(m.plans).map(([k, v]) => (
-            <article key={k}>
-              <h2>
-                {k} · {v.rub} ₽/мес.
-              </h2>
-              {v.limit} запр. {k === "FREE" ? "в месяц" : "в день"} ·{" "}
-              {k === "VIP"
-                ? "Все расклады и свой вопрос"
-                : k === "PREMIUM"
-                  ? "Все расклады"
-                  : "Базовые расклады"}
-              {!m.test && m.stars[k] && (
-                <button
-                  className="row"
-                  onClick={() =>
-                    run(async () =>
-                      tg.openInvoice(await api("invoice/" + k, "POST")),
-                    )
-                  }
-                >
-                  Заменить тариф на 30 дней без автопродления · {m.stars[k]} ⭐
-                </button>
-              )}
-            </article>
-          ))}
-        {page === "Управление" && (
-          <>
-            <p>{JSON.stringify(stats)}</p>
-            {["questions", "plans"].map((k) => (
-              <form
-                key={k}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const text = e.currentTarget.elements.namedItem(
-                    "json",
-                  ) as HTMLTextAreaElement;
-                  run(async () => {
-                    await api("admin/" + k, "PUT", JSON.parse(text.value));
-                    tell("Сохранено");
-                  });
-                }}
-              >
-                <textarea
-                  name="json"
-                  rows={10}
-                  defaultValue={JSON.stringify(m[k], null, 2)}
-                />
-                <button>Сохранить {k}</button>
-              </form>
-            ))}
-          </>
-        )}
-      </motion.section>
-      <p role="status">{msg}</p>
-      <footer>Для развлечения и самопознания</footer>
-      <nav>
-        {[
-          "Сегодня",
-          "История",
-          "Профиль",
-          ...(m.admin ? ["Управление"] : []),
-        ].map((s, i) => {
-          const Icon = [Moon, History, User, Settings][i];
-          return (
-            <button
-              className={s === page ? "active" : ""}
-              key={s}
               onClick={() => {
-                nav(s);
-                if (i === 3) run(async () => report(await api("admin")));
+                nav(name, true);
               }}
             >
               <Icon />
-              {s}
+              {i === 1 ? "Расклады" : name}
             </button>
-          );
-        })}
-      </nav>
+          ))}
+        </nav>
+        <button
+          className="balance"
+          aria-label={`Тарифы: ${m.plan}, запросов ${m.left}`}
+          disabled={busy}
+          onClick={() => plans()}
+        >
+          {m.plan}
+          <span />
+          <Sparkles />
+          {m.left}
+        </button>
+      </header>
+      <section key={page} className={page === home ? "" : "inner"}>
+        {page !== home && (
+          <div className="page-title">
+            <button disabled={busy} onClick={back} aria-label="Назад">
+              <ChevronLeft />
+            </button>
+            <h1>{title}</h1>
+          </div>
+        )}
+        <fieldset disabled={busy} aria-busy={busy}>
+          {page === home && <Home m={m} start={start} bonus={claim} />}
+          {page === questions && (
+            <Questions
+              m={m}
+              filter={filter}
+              search={search}
+              group={group}
+              expand={expand}
+              pick={(q) => {
+                ask(q);
+                nav("Расклад");
+              }}
+              plans={() => plans("Свой вопрос доступен на VIP.")}
+            />
+          )}
+          {page === "Расклад" && (
+            <Spreads
+              m={m}
+              question={question}
+              choose={(s) => start(s, question)}
+            />
+          )}
+          {page === "Выбор карт" && draft && (
+            <Deck
+              m={m}
+              draft={draft}
+              update={update}
+              busy={busy}
+              submit={submit}
+            />
+          )}
+          {page === "Результат" && result && (
+            <>
+              <Interpretation r={result} />
+              <div className="actions">
+                <button
+                  className="secondary"
+                  aria-pressed={!!saved}
+                  onClick={() =>
+                    run(async () => {
+                      await api(
+                        "save/" + result.reading_id,
+                        saved ? "DELETE" : "POST",
+                      );
+                      await client.invalidateQueries({ queryKey: ["saved"] });
+                      notify(
+                        saved
+                          ? "Убрано из избранного"
+                          : "Сохранено в избранном",
+                      );
+                    })
+                  }
+                >
+                  {saved ? <Check /> : <Bookmark />}
+                  {saved ? "В избранном" : "Сохранить"}
+                </button>
+                <button
+                  className="secondary"
+                  onClick={() =>
+                    run(async () => {
+                      await copy(
+                        [
+                          result.question || result.spread,
+                          result.cards.map((c) => c.name).join(", "),
+                          result.answer,
+                        ]
+                          .filter(Boolean)
+                          .join("\n\n"),
+                      );
+                      notify("Текст скопирован");
+                    }, false)
+                  }
+                >
+                  <Copy />
+                  Копировать
+                </button>
+              </div>
+              <button
+                className="primary full"
+                onClick={() => nav(questions, true)}
+              >
+                {questions}
+              </button>
+            </>
+          )}
+          {page === journal && (
+            <Journal m={m} favorites={favorites} toggle={toggle} show={open} />
+          )}
+          {page === "Профиль" && (
+            <>
+              {needBirth && (
+                <p className="quote">
+                  Чтобы продолжить, укажите дату рождения.
+                </p>
+              )}
+              <Profile
+                m={m}
+                needBirth={needBirth}
+                run={run}
+                notify={notify}
+                plans={() => plans()}
+                admin={() => nav("Управление")}
+                onSave={() => {
+                  if (needBirth) {
+                    birthPrompt(false);
+                    route((prev) => [...prev.slice(0, -1), "Выбор карт"]);
+                  }
+                  notify("Профиль сохранён");
+                }}
+              />
+            </>
+          )}
+          {page === "Тарифы" && (
+            <Plans m={m} invoice={invoice} reason={reason} claim={claim} />
+          )}
+          {page === "Управление" && m.admin && (
+            <Admin m={m} run={run} notify={notify} />
+          )}
+        </fieldset>
+      </section>
+      {message && (
+        <div role="status" className="toast">
+          {message}
+          <button aria-label="Закрыть" onClick={() => notify("")}>
+            <X />
+          </button>
+        </div>
+      )}
+      <footer>
+        {m.test && <span>Демо · без AI и оплаты</span>}Для развлечения и
+        самопознания
+      </footer>
     </main>
   );
 }
+
 createRoot(document.getElementById("root")!).render(
-  <QueryClientProvider client={new QueryClient()}>
+  <QueryClientProvider client={client}>
     <App />
   </QueryClientProvider>,
 );

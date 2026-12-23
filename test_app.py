@@ -1,11 +1,16 @@
-import asyncio, secrets, uuid
-import pytest, httpx
-from sqlalchemy import delete, select
-import api
-from models import Session, User, Event, engine
-from seed import catalog
-from bot import validate
+import asyncio
+import secrets
+import uuid
 from types import SimpleNamespace
+
+import httpx
+import pytest
+from sqlalchemy import delete, select
+
+import api
+from bot import validate
+from models import Event, Session, User, engine
+from seed import catalog
 
 
 def test_catalog():
@@ -64,8 +69,9 @@ async def test_flow(monkeypatch):
 
 
 def test_calculations():
-    from sky import calculate, sky
     from datetime import date
+
+    from sky import calculate, sky
 
     day = date(2024, 4, 8)
     assert float(sky(day)["Освещённость Луны"][:-1]) < 1
@@ -77,9 +83,11 @@ def test_calculations():
 
 @pytest.mark.asyncio
 async def test_payment_and_referral(monkeypatch):
-    from bot import paid
     from unittest.mock import AsyncMock
+
     from sqlalchemy import func
+
+    from bot import paid
 
     parent = secrets.randbelow(10**17) + 10**17
     child = -parent
@@ -123,8 +131,9 @@ async def test_payment_and_referral(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_local_queue(monkeypatch):
-    from worker import deliver
     from unittest.mock import AsyncMock
+
+    from worker import deliver
 
     uid = -secrets.randbits(52)
     key = str(uuid.uuid4())

@@ -1,28 +1,27 @@
 """One scheduler and a bounded PostgreSQL-backed delivery queue."""
 
 import asyncio
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
+
 import httpx
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
-from sqlalchemy import select, exists, func
-from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import aliased
-from models import Session, User, Event, settings
-from sky import sky
 from redis.asyncio import Redis
+from sqlalchemy import exists, func, select
+from sqlalchemy.orm import aliased
+
+from models import Event, Session, User, insert, local, settings
+from sky import sky
 
 
 async def schedule(now):
-    redis = Redis.from_url(settings.redis_url)
-    try:
-        await redis.hset(
-            "sky:" + str(now.date()), mapping=await asyncio.to_thread(sky, now.date())
-        )
-        await redis.expire("sky:" + str(now.date()), 172800)
-    finally:
-        await redis.aclose()
+    if not local:
+        async with Redis.from_url(settings.redis_url) as redis:
+            key = "sky:" + str(now.date())
+            if not await redis.exists(key):
+                await redis.hset(key, mapping=await asyncio.to_thread(sky, now.date()))
+                await redis.expire(key, 172800)
     async with Session.begin() as db:
         rows = await db.stream_scalars(
             select(User)
@@ -30,14 +29,14 @@ async def schedule(now):
             .execution_options(yield_per=200)
         )
         async for u in rows:
-            local = now.astimezone(ZoneInfo(u.profile.get("zone", "UTC")))
-            if local.hour != 9:
+            user_time = now.astimezone(ZoneInfo(u.profile.get("zone", "UTC")))
+            if user_time.hour != 9:
                 continue
             await db.execute(
                 insert(Event)
                 .values(
                     uid=u.id,
-                    key=f"remind:{u.id}:{local.date()}",
+                    key=f"remind:{u.id}:{user_time.date()}",
                     kind="reminder",
                     data={"until": (now + timedelta(hours=1)).timestamp()},
                 )

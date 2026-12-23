@@ -1,25 +1,30 @@
-from pathlib import Path
+from datetime import datetime, timezone
+from typing import Literal
+
+from pydantic import PositiveInt
 from pydantic_settings import BaseSettings
 from sqlalchemy import (
-    Column,
-    BigInteger,
-    String,
     JSON,
-    Integer,
+    BigInteger,
+    Column,
     DateTime,
-    func,
     ForeignKey,
+    Integer,
+    String,
+    func,
 )
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
-from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
+
+from catalog import ROOT
 
 
 class Settings(BaseSettings):
-    mode: str = "production"
-    database_url: str = (
-        f"postgresql+asyncpg://arcana@/postgres?host={Path.cwd()}/.local"
-    )
-    redis_url: str = f"unix://{Path.cwd()}/.local/redis.sock"
+    mode: Literal["production", "test"] = "production"
+    database_url: str = f"postgresql+asyncpg://arcana@/postgres?host={ROOT}/.local"
+    redis_url: str = f"unix://{ROOT}/.local/redis.sock"
     bot_token: str = ""
     app_url: str = ""
     admin_ids: list[int] = []
@@ -30,11 +35,13 @@ class Settings(BaseSettings):
     bot_name: str = ""
     keitaro_url: str = ""
     brand: str = "Arcana AI"
-    stars: dict[str, int] = {}
+    stars: dict[Literal["BASIC", "PREMIUM", "VIP"], PositiveInt] = {}
 
 
-settings = Settings(_env_file=".env")
+settings = Settings(_env_file=ROOT / ".env")
 engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+local = engine.dialect.name == "sqlite"
+insert = sqlite_insert if local else pg_insert
 Session = async_sessionmaker(engine, expire_on_commit=False)
 
 
@@ -51,7 +58,11 @@ class User(Base):
     bonus = Column(Integer, default=0)
     purchased = Column(Integer, default=0)
     source = Column(String)
-    joined = Column(DateTime(timezone=True), server_default=func.now())
+    joined = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+    )
 
 
 class Item(Base):

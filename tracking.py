@@ -1,6 +1,6 @@
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
-from models import Event, settings
+
+from models import Event, insert, settings
 
 
 async def enqueue(db, user, status, identifier):

@@ -12,3 +12,8 @@ jobs:
         with:
           node-version: '24'
       - run: bash setup.sh
+      - run: ARCANA_TEST_DATABASE_URL="postgresql+asyncpg://arcana@/postgres?host=$PWD/.local" .venv/bin/python -m pytest -q
+      - run: .venv/bin/python -m pip install playwright==1.66.1
+      - run: .venv/bin/python -m playwright install chromium --with-deps
+      - run: .venv/bin/python smoke.py
+      - run: .venv/bin/python release.py

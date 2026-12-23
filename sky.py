@@ -1,6 +1,7 @@
-import ephem
 from datetime import date
 from math import degrees
+
+import ephem
 
 
 def sky(day):
@@ -46,8 +47,9 @@ def calculate(profile, today, spread, partner):
     if profile.get("birth"):
         birth = date.fromisoformat(profile["birth"])
         result["Знак"] = sign(birth)
-        if spread == "Нумерология":
+        if spread in ("Нумерология", "Совместимость"):
             result["Жизненный путь"] = digit(birth)
+        if spread == "Нумерология":
             result["Число дня"] = digit(
                 digit(birth.month) + digit(birth.day) + digit(today)
             )
