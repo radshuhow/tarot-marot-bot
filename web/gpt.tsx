@@ -267,19 +267,40 @@ export function Insights({
       ? "У меня сегодня важный разговор. Как применить совет этой карты?"
       : "Что из этого я могу проверить на практике уже на этой неделе?");
   const names = reading.cards.map((c) => c.name);
-  const middle = names[1] || names[0] || "";
-  const last = names[2] || names[names.length - 1] || "";
-  const suggestions = [
-    middle
-      ? `Что ${middle} советует сделать в первую очередь?`
-      : "Что мне сделать в первую очередь?",
-    last ? `Какой итог показывает ${last}?` : "Какой итог ожидать?",
-    "Что я могу упустить в этой ситуации?",
-  ].filter(
-    (q, i, all) =>
-      all.indexOf(q) === i &&
-      !answers.some((a) => a.followup.toLowerCase() === q.toLowerCase()),
-  );
+  const withCard = [
+    (c: string) => `Что ${c} советует сделать в первую очередь?`,
+    (c: string) => `Какой итог показывает ${c}?`,
+    (c: string) => `Что ${c} говорит о ближайших днях?`,
+    (c: string) => `Что подсказывает ${c} про первый шаг?`,
+    (c: string) => `Что ${c} говорит про мои действия?`,
+  ];
+  const plain: ((c: string) => string)[] = [
+    () => "Что я могу упустить в этой ситуации?",
+    () => "Что изменится, если я подожду неделю?",
+    () => "Стоит ли мне действовать сейчас или подождать?",
+    () => "Что мне стоит пересмотреть в своём подходе?",
+    () => "Что я чувствую в этой ситуации правильно?",
+    () => "Какой совет карт самый важный прямо сейчас?",
+  ];
+  const seed = reading.reading_id || 0;
+  const pool = names.length
+    ? [...withCard, ...plain]
+    : plain;
+  const order = pool
+    .map((_, i) => i)
+    .sort((a, b) => ((a * 7 + seed) % 13) - ((b * 7 + seed) % 13));
+  const suggestions = order
+    .slice(0, 3)
+    .map((i, slot) => {
+      const c = names.length ? names[(seed + slot) % names.length] : "";
+      const q = pool[i](c).replace(/\s{2,}/g, " ").trim();
+      return q;
+    })
+    .filter(
+      (q, i, all) =>
+        all.indexOf(q) === i &&
+        !answers.some((a) => a.followup.toLowerCase() === q.toLowerCase()),
+    );
   const canSuggest = suggestions.length > 0;
   const context =
     reading.cards.length > 0
