@@ -266,7 +266,21 @@ export function Insights({
     (reading.spread === "Карта дня"
       ? "У меня сегодня важный разговор. Как применить совет этой карты?"
       : "Что из этого я могу проверить на практике уже на этой неделе?");
-  const canSuggest = !answers.some((a) => a.followup === starter);
+  const names = reading.cards.map((c) => c.name);
+  const middle = names[1] || names[0] || "";
+  const last = names[2] || names[names.length - 1] || "";
+  const suggestions = [
+    middle
+      ? `Что ${middle} советует сделать в первую очередь?`
+      : "Что мне сделать в первую очередь?",
+    last ? `Какой итог показывает ${last}?` : "Какой итог ожидать?",
+    "Что я могу упустить в этой ситуации?",
+  ].filter(
+    (q, i, all) =>
+      all.indexOf(q) === i &&
+      !answers.some((a) => a.followup.toLowerCase() === q.toLowerCase()),
+  );
+  const canSuggest = suggestions.length > 0;
   const context =
     reading.cards.length > 0
       ? "Добавьте свои обстоятельства. Медиум разберёт их по тем же картам, без нового расклада."
@@ -390,17 +404,18 @@ export function Insights({
                 <p>{modes[mode].hint}</p>
                 {mode === "clarify" && (
                   <>
-                    {canSuggest && !question && (
-                      <button
-                        className="starter-question"
-                        onClick={() => {
-                          write(starter);
-                                          }}
-                      >
-                        <small>Вставить пример вопроса</small>
-                        {starter}
-                      </button>
-                    )}
+                    {canSuggest &&
+                      !question &&
+                      suggestions.map((q) => (
+                        <button
+                          key={q}
+                          className="starter-question"
+                          onClick={() => write(q)}
+                        >
+                          <small>Пример вопроса</small>
+                          {q}
+                        </button>
+                      ))}
                     <textarea
                       rows={3}
                       maxLength={240}
