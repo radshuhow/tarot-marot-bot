@@ -172,7 +172,7 @@ export function Journal({
             onClick={() => show(r)}
           >
             {r.cards[0]?.id != null ? (
-              <img alt="" src={`/cards/${r.cards[0].id}.svg`} />
+              <img alt="" src={`/cards/${r.cards[0].id}.jpg`} />
             ) : (
               <Moon />
             )}

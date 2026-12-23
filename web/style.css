@@ -291,7 +291,7 @@ nav button[aria-current]::after {
 }
 .fan {
   width: 147px;
-  aspect-ratio: 220/360;
+  aspect-ratio: 720/1240;
   position: relative;
   margin: 29px auto 47px;
   filter: drop-shadow(0 12px 17px #0e062c70);
@@ -744,7 +744,7 @@ figure small {
   transform-style: preserve-3d;
   margin: 10px auto;
   width: 90%;
-  aspect-ratio: 220/360;
+  aspect-ratio: 720/1240;
 }
 .flip img {
   position: absolute;

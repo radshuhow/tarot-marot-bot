@@ -88,7 +88,7 @@ export function Home({
             <img src="/back.svg" alt="" />
             <img src="/back.svg" alt="" />
             <img
-              src={opened?.id != null ? `/cards/${opened.id}.svg` : "/back.svg"}
+              src={opened?.id != null ? `/cards/${opened.id}.jpg` : "/back.svg"}
               alt=""
             />
             <i />
@@ -434,7 +434,7 @@ export function Interpretation({ r }: { r: Reading }) {
                 <img
                   alt={c.name}
                   style={{ transform: c.reversed ? "rotate(180deg)" : "" }}
-                  src={c.id != null ? `/cards/${c.id}.svg` : "/back.svg"}
+                  src={c.id != null ? `/cards/${c.id}.jpg` : "/back.svg"}
                 />
               </div>
               <figcaption>{c.name}</figcaption>

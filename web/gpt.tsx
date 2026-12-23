@@ -150,7 +150,7 @@ export function GptStart({
           {[1, 9, 17].map((id) => (
             <img
               key={id}
-              src={m.ai || m.free_summary ? "/back.svg" : `/cards/${id}.svg`}
+              src={m.ai || m.free_summary ? "/back.svg" : `/cards/${id}.jpg`}
               alt=""
             />
           ))}
