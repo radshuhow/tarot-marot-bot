@@ -73,29 +73,6 @@ export function GptLink({ m, open }: { m: Account; open: () => void }) {
   );
 }
 
-export function GptConsent({
-  checked,
-  onChange,
-}: {
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <label className="toggle gpt-consent">
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-      />
-      <span>
-        Разрешаю отправить в OpenAI вопрос и уточнение, карты, тип и день
-        расклада, язык, тему и результаты расчёта. Имя и дата рождения из
-        профиля и заметки не передаются.
-      </span>
-    </label>
-  );
-}
-
 function Access({
   m,
   plans,
@@ -280,7 +257,6 @@ export function Insights({
     freeRun ? "clarify" : undefined,
   );
   const [question, write] = useState("");
-  const [consent, allow] = useState(false);
   const [waiting, wait] = useState(false);
   const latest = useRef<HTMLDetailsElement>(null);
   const cache = useQueryClient();
@@ -311,19 +287,18 @@ export function Insights({
   const canAsk = m.unlimited || freeRun;
   if (!answers.length && !canAsk) return null;
   function send() {
-    if (!mode || !consent || same || !(m.ai || freeRun) || waiting) return;
+    if (!mode || same || !(m.ai || freeRun) || waiting) return;
     run(async () => {
       wait(true);
       try {
         const next = await api<Reading>(`gpt/${reading.reading_id}`, "POST", {
           mode,
           followup,
-          consent,
+          consent: true,
         });
         show(next);
         select(freeRun ? "clarify" : undefined);
         write("");
-        allow(false);
         haptic();
         await Promise.all(
           ["saved", "notes", "gpt"].map((key) =>
@@ -401,8 +376,7 @@ export function Insights({
                       aria-pressed={k === mode}
                       onClick={() => {
                         select(k === mode ? undefined : k);
-                        allow(false);
-                      }}
+                                      }}
                     >
                       <Icon />
                       {modes[k].title}
@@ -421,8 +395,7 @@ export function Insights({
                         className="starter-question"
                         onClick={() => {
                           write(starter);
-                          allow(false);
-                        }}
+                                          }}
                       >
                         <small>Вставить пример вопроса</small>
                         {starter}
@@ -434,8 +407,7 @@ export function Insights({
                       value={question}
                       onChange={(e) => {
                         write(e.target.value);
-                        allow(false);
-                      }}
+                                      }}
                       aria-label="Уточняющий вопрос"
                       placeholder="Что я могу не замечать?"
                     />
@@ -461,12 +433,11 @@ export function Insights({
                   </small>
                 ) : (
                   <>
-                    <GptConsent checked={consent} onChange={allow} />
                     <button
                       className="primary full"
                       onClick={send}
                       disabled={
-                        waiting || !consent || (mode === "clarify" && !followup)
+                        waiting || (mode === "clarify" && !followup)
                       }
                     >
                       <Sparkles />
@@ -554,7 +525,7 @@ export function Meter({
           </div>
         );
       })}
-      <small>Оценка с резервами, границы по UTC. Это не баланс OpenAI.</small>
+      <small>Оценка с резервами, границы по UTC. Это не баланс провайдера.</small>
       <div className="fact">
         <span>Ответы / попытки</span>
         {data.completed} / {data.attempts}

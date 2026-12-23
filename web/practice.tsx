@@ -10,7 +10,7 @@ import {
   Sun,
 } from "lucide-react";
 import { Account, Reading, dayLabel, haptic, requestKey } from "./client";
-import { GptConsent, GptLink, gptTitle } from "./gpt";
+import { GptLink, gptTitle } from "./gpt";
 import { CardAnswer, GuidedReading } from "./guide";
 
 export const dailyCard = "Карта дня";
@@ -261,7 +261,7 @@ export function Deck({
   submit: (draw: Draft) => void;
   busy: boolean;
 }) {
-  const { spread, question, picks, consent } = draft;
+  const { spread, question, picks } = draft;
   const positions = m.spreads[spread];
   const n = positions.length;
   const daily = spread === dailyCard || spread === horoscope;
@@ -353,27 +353,16 @@ export function Deck({
           </p>
         </div>
       )}
-      {ai && picks.length === n && (
-        <GptConsent
-          checked={consent}
-          onChange={(consent) => update({ ...draft, consent })}
-        />
-      )}
-      {trial && (
-        <p className="note">
-          Нажимая «Получить разбор Медиума», вы разрешаете отправить вопрос и
-          карты в OpenAI.
-        </p>
-      )}
       {(spread !== dailyCard || picks.length > 0) && (
         <button
           className="primary full"
-          onClick={() => submit(trial ? { ...draft, consent: true } : draft)}
+          onClick={() =>
+            submit({ ...draft, consent: ai || trial ? true : draft.consent })
+          }
           disabled={
             busy ||
             picks.length !== n ||
-            (ai &&
-              (!consent || !(m.ai || m.free_summary || m.gpt_credit_price)))
+            (ai && !(m.ai || m.free_summary || m.gpt_credit_price))
           }
         >
           <Sparkles />
