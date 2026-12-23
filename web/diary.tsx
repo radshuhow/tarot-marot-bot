@@ -13,6 +13,7 @@ const prompts: Record<string, string> = {
   future: "Что зависит от меня прямо сейчас, даже если будущее неясно?",
 };
 function reflect(m: Account, r: Reading) {
+  if (r.guide) return r.guide.journal;
   const topic = Object.keys(m.focuses).find((k) =>
     m.questions[m.focuses[k]]?.includes(r.question),
   );
@@ -82,7 +83,7 @@ export function Reflection({
     }, false);
   }
   return (
-    <div className="panel reflection">
+    <div className="panel reflection" id="reflection">
       <h2>
         <Feather /> Моя заметка
       </h2>
@@ -105,8 +106,8 @@ export function Reflection({
             placeholder="Запишите мысль, решение или то, что случилось потом…"
           />
           <small>
-            Только в вашем дневнике. Не отправляется в AI и не копируется с
-            раскладом.
+            Найти позже: «История → Заметки». Читать можно бесплатно. Текст не
+            отправляется в GPT и не копируется с результатом.
           </small>
           {draft && draft.text !== data?.text && (
             <div className="draft-state">

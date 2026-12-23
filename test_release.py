@@ -3,6 +3,7 @@ import json
 import secrets
 import time
 from datetime import date, datetime, timedelta, timezone
+from itertools import product
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -20,8 +21,9 @@ import gateway
 import worker
 from catalog import ROOT, catalog, deck
 from models import Event, Session, User, engine
-from personal import portrait
-from readings import BOOK, QUESTIONS, from_book
+from personal import ZODIAC, portrait
+from readings import BOOK, QUESTIONS, from_book, offline
+from sky import calculate
 
 
 @pytest_asyncio.fixture
@@ -176,6 +178,86 @@ async def test_provider_single_attempt_and_data_minimization(monkeypatch):
     monkeypatch.setattr(api.settings, "ai_url", "https://test.invalid")
     assert (await gateway.interpret(body)).error == "disabled"
     assert len(calls) == 2
+
+
+def test_two_dates_choose_a_dialogue_and_signs_add_a_way_to_continue():
+    today = date(2026, 12, 23)
+    facts = calculate(
+        {"birth": "1994-06-09"}, today, "Совместимость", date(1994, 1, 13)
+    )
+    assert facts == {
+        "Жизненный путь": 2,
+        "Путь партнёра": 1,
+        "Знак": "Близнецы",
+        "Знак партнёра": "Козерог",
+    }
+
+    def match(**values):
+        result = {"spread": "Совместимость", "facts": {**facts, **values}}
+        offline(result)
+        return result
+
+    pair = match()
+    assert "Столик" in pair["answer"]
+    reverse = match(
+        **calculate({"birth": "1994-01-13"}, today, "Совместимость", date(1994, 6, 9))
+    )
+    assert pair["guide"]["voices"] == reverse["guide"]["voices"][::-1]
+    assert pair["sections"] == reverse["sections"]
+    openings = set()
+    for a, b in product(range(1, 10), repeat=2):
+        r = match(**{"Жизненный путь": a, "Путь партнёра": b})
+        parts = {s["kind"]: s["text"] for s in r["sections"]}
+        assert all(parts[k] for k in ("lead", "example", "step", "repair"))
+        assert parts["phrase"] in r["guide"]["followup"]
+        assert len(r["guide"]["followup"]) <= 240
+        openings.add(parts["phrase"])
+    assert len(openings) == 45
+    continuations = set()
+    for a, b in product(ZODIAC, repeat=2):
+        r = match(**{"Знак": a, "Знак партнёра": b})
+        continuations.add(
+            next(s["text"] for s in r["sections"] if s["kind"] == "repair")
+        )
+    assert len(continuations) == 10
+
+
+@pytest.mark.asyncio
+async def test_historical_compatibility_keeps_original_without_exposing_birth(client):
+    c, uid = client
+    old = {
+        "spread": "Совместимость",
+        "source": "local",
+        "facts": calculate(
+            {"birth": "1994-06-09"},
+            date(2026, 1, 9),
+            "Совместимость",
+            date(1994, 1, 13),
+        ),
+        "partner": "1994-01-13",
+        "day": "2026-01-09",
+        "cards": [],
+        "question": "",
+        "answer": "Первоначальный совет",
+        "sections": [{"title": "Общий ритм", "text": "Первоначальный совет"}],
+    }
+    async with Session.begin() as db:
+        await api.account(db, uid)
+        row = Event(uid=uid, kind="reading", data=old)
+        db.add(row)
+    await c.post(f"/api/save/{row.id}")
+    await c.put(f"/api/notes/{row.id}", json={"text": "Наш план", "version": 0})
+    me = (await c.get("/api/me")).json()
+    for r in (
+        me["history"][0],
+        (await c.get("/api/saved")).json()[0],
+        (await c.get("/api/notes")).json()[0],
+    ):
+        assert r["original"] == old["answer"] and "Столик" in r["answer"]
+        assert old["partner"] not in str(r)
+    assert me["left"] == 3
+    async with Session() as db:
+        assert (await db.get(Event, row.id)).data == old
 
 
 def test_all_editorial_entries_are_reachable():

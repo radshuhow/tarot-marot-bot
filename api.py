@@ -19,7 +19,7 @@ from sqlalchemy.orm import aliased
 import gpt
 from access import cache, identity, remember_username, role_for
 from admin import router as admin_router
-from billing import account, balances, period, prices, today_for
+from billing import account, balances, offers, period, today_for
 from catalog import (
     BASE_PLANS,
     BASIC,
@@ -90,6 +90,17 @@ async def set_zone(db, u, zone):
 
 def reading(e):
     data = dict(e.data, reading_id=e.id)
+    data.pop("partner", None)
+    # Older compatibility readings keep their original text and saved facts.
+    if (
+        data.get("spread") == "Совместимость"
+        and data.get("source") == "local"
+        and "guide" not in data
+        and {"Жизненный путь", "Путь партнёра", "Знак", "Знак партнёра"}
+        <= (data.get("facts") or {}).keys()
+    ):
+        data["original"] = data.get("answer", "")
+        offline(data)
     data["cards"] = [
         dict(c, id=CARD_IDS.get(c["name"], c.get("id"))) for c in data.get("cards", [])
     ]
@@ -145,9 +156,11 @@ async def me(request: Request, uid: TelegramID, x_timezone: str = Header("")):
         )
         access = await gpt.status(db, u)
         plans = (await db.get(Item, "plans")).data
-        stars = prices(plans) if settings.mode == "production" and not local else {}
-        if "DAY" in stars and not await gpt.day_for_sale(db, u):
-            del stars["DAY"]
+        quotes = (
+            await offers(db, u, plans, access["ready"])
+            if settings.mode == "production" and not local
+            else {}
+        )
         return dict(
             brand=settings.brand,
             invite=f"https://t.me/{settings.bot_name}?start=ref_{uid}"
@@ -177,7 +190,7 @@ async def me(request: Request, uid: TelegramID, x_timezone: str = Header("")):
             ),
             favorites=[int(key.split(":")[1]) for key in favorites],
             history=[dict(reading(e), date=e.created) for e in history],
-            stars=stars,
+            stars={code: quote["stars"] for code, quote in quotes.items()},
             plans={
                 k: {field: plan[field] for field in ("rub", "limit", "gpt_limit")}
                 for k, plan in plans.items()
@@ -394,7 +407,6 @@ async def draw(d: Draw, uid: TelegramID):
             "question": question,
             "spread": d.spread,
             "cards": cards,
-            "partner": str(d.partner or ""),
             "day": str(today),
         }
         if not with_gpt:
@@ -508,6 +520,24 @@ async def saved(uid: TelegramID):
                 .order_by(Event.id.desc())
             )
         ]
+
+
+@app.get("/api/example/{spread}")
+async def example(spread: Literal["Совместимость", "Нумерология"], uid: TelegramID):
+    # One fixed fictional example per practice, never a paid reading or a draw.
+    facts = (
+        {
+            "Знак": "Близнецы",
+            "Жизненный путь": 2,
+            "Знак партнёра": "Козерог",
+            "Путь партнёра": 1,
+        }
+        if spread == "Совместимость"
+        else {"Знак": "Близнецы", "Жизненный путь": 2, "Число дня": 7, "Число имени": 3}
+    )
+    result = {"facts": facts, "spread": spread}
+    offline(result)
+    return result
 
 
 @app.get("/api/library")
@@ -654,8 +684,15 @@ async def demo_plan(plan: str, uid: TelegramID):
     return True
 
 
+class Quote(BaseModel):
+    current_plan: str
+    stars: StrictInt
+    limit: StrictInt
+    gpt_limit: StrictInt
+
+
 @app.post("/api/invoice/{plan}")
-async def invoice(plan: str, uid: TelegramID):
+async def invoice(plan: str, uid: TelegramID, quote: Quote | None = None):
     from bot import make_invoice
 
     if (
@@ -666,7 +703,7 @@ async def invoice(plan: str, uid: TelegramID):
     ):
         raise HTTPException(403)
     try:
-        return await make_invoice(uid, plan)
+        return await make_invoice(uid, plan, quote.model_dump() if quote else None)
     except (TelegramAPIError, TimeoutError):
         raise HTTPException(503, "Не удалось открыть счёт. Попробуйте позже.")
 

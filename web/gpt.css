@@ -16,7 +16,6 @@
 }
 .oracle,
 .oracle-extra,
-.plan.day-pass,
 .gpt-meter {
   border-color: #d3ad7450;
   background:
@@ -125,6 +124,23 @@
 .oracle-extra > p {
   font-size: 14px;
   line-height: 1.6;
+}
+.starter-question {
+  display: block;
+  width: 100%;
+  padding: 12px 14px;
+  background: #fadba00a;
+  border: 1px solid #f1ca8f36;
+  border-radius: 14px;
+  text-align: left;
+  font-size: 14px;
+  font-weight: 520;
+  line-height: 1.6;
+}
+.starter-question small {
+  color: var(--foil);
+  font-weight: 650;
+  margin: 0 0 4px;
 }
 .gpt-meter progress {
   width: 100%;

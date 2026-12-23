@@ -106,27 +106,16 @@ async def allowance(db, user, today):
     )
 
 
-async def status(db, user):
+async def ready(db):
     budget = await db.get(Item, "gpt_budget")
+    return bool(budget and available(meter(budget.data, utc_day())))
+
+
+async def status(db, user):
     return {
         **await allowance(db, user, today_for(user)),
-        "ready": bool(budget and available(meter(budget.data, utc_day()))),
+        "ready": await ready(db),
     }
-
-
-async def day_for_sale(db, user):
-    if user.plan != "FREE" or not gateway.configured():
-        return False
-    budget = await db.get(Item, "gpt_budget")
-    plans = (await db.get(Item, "plans")).data
-    return bool(
-        budget
-        and plans.get("DAY", {}).get("gpt_limit")
-        and available(meter(budget.data, utc_day()))
-        and not await db.scalar(
-            select(Event.id).filter_by(uid=user.id, kind="refund_review").limit(1)
-        )
-    )
 
 
 @dataclass(frozen=True)

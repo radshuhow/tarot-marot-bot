@@ -34,6 +34,36 @@ def prices(plans):
     }
 
 
+async def disputed_refund(db, uid):
+    return bool(
+        await db.scalar(
+            select(Event.id).filter_by(uid=uid, kind="refund_review").limit(1)
+        )
+    )
+
+
+async def offers(db, user, plans, ready):
+    """One set of purchasable terms for the store, bot, invoice and checkout."""
+    costs = prices(plans)
+    if not costs or await disputed_refund(db, user.id):
+        return {}
+    result = {}
+    for code, stars in costs.items():
+        limits = plans[code]
+        gpt_limit = limits.get("gpt_limit", 0) if ready else 0
+        if not limits["limit"] and not gpt_limit:
+            continue
+        if code == "DAY" and (user.plan != "FREE" or not gpt_limit):
+            continue
+        result[code] = {
+            "current_plan": user.plan,
+            "stars": stars,
+            "limit": limits["limit"],
+            "gpt_limit": gpt_limit,
+        }
+    return result
+
+
 def today_for(user):
     return datetime.now(ZoneInfo(user.profile.get("zone", "UTC"))).date()
 

@@ -8,7 +8,6 @@ import {
   Heart,
   Layers3,
   LockKeyhole,
-  Moon,
   Orbit,
   Search,
   Shuffle,
@@ -19,15 +18,16 @@ import {
 import { Account, Reading, dayLabel, haptic, requestKey } from "./client";
 import { LibraryLink } from "./diary";
 import { GptConsent, GptLink, gptTitle } from "./gpt";
+import { CardAnswer, GuidedReading } from "./guide";
 
 export const dailyCard = "Карта дня";
 export const horoscope = "Гороскоп";
 export const questions = "Задать вопрос";
 const practices = [
   [questions, "Выберите тему и расклад", Layers3],
-  [horoscope, "Что говорят звёзды сегодня", Sun],
-  ["Нумерология", "Число пути и энергия дня", Orbit],
-  ["Совместимость", "Два знака и две даты", Heart],
+  [horoscope, "Тема дня и короткий совет", Sun],
+  ["Нумерология", "Как применить число дня на практике", Orbit],
+  ["Совместимость", "Что обсудить и как начать разговор", Heart],
 ] as const;
 
 export function locked(m: Account, spread: string) {
@@ -71,15 +71,24 @@ export function Home({
   bonus,
   pick,
   library,
+  revisit,
 }: {
   m: Account;
   start: (s: string) => void;
   bonus: () => void;
   pick: (q: string) => void;
   library: () => void;
+  revisit: (reading: Reading) => void;
 }) {
   const opened = m.daily[dailyCard]?.cards[0];
   const recommended = suggestion(m);
+  const lastPair = m.history.find(
+    (r) =>
+      r.spread === "Совместимость" &&
+      r.guide &&
+      r.day <= m.today &&
+      Date.parse(m.today) - Date.parse(r.day) <= 7 * 86400000,
+  );
   return (
     <>
       {(m.profile.name || m.portrait) && (
@@ -155,7 +164,7 @@ export function Home({
                       {title === questions ? "Готовые вопросы" : title}
                     </strong>
                     <small>
-                      {m.daily[title] ? "Открыть прогноз" : subtitle}
+                      {m.daily[title] ? "Перечитать бесплатно" : subtitle}
                     </small>
                   </span>
                   {premium ? (
@@ -169,6 +178,20 @@ export function Home({
               );
             })}
           </div>
+          {lastPair && (
+            <button className="row revisit" onClick={() => revisit(lastPair)}>
+              <Heart />
+              <span>
+                <strong>
+                  {lastPair.day === m.today
+                    ? "Перечитать разбор пары"
+                    : "Как прошёл разговор?"}
+                </strong>
+                <small>{lastPair.sections?.[0]?.title} · бесплатно</small>
+              </span>
+              <ChevronRight />
+            </button>
+          )}
           <button className="bonus" disabled={m.bonus_claimed} onClick={bonus}>
             <Gift />
             <span>
@@ -296,10 +319,10 @@ export function Spreads({
       )}
       <p className="muted">
         {book
-          ? "Авторская трактовка каждой карты · 1 обычный запрос"
+          ? "Авторский ответ по вашему вопросу. Любой размер расклада стоит 1 обычный запрос."
           : gpt
             ? `Личный разбор · 1 GPT из ${m.gpt.left}. Обычный запрос не расходуется.`
-            : "Общие значения карт и советы · 1 обычный запрос"}
+            : "Общие значения карт и советы · 1 обычный запрос за весь расклад"}
       </p>
       {Object.entries(m.spreads)
         .filter(([name, slots]) => name !== dailyCard && slots.length)
@@ -353,8 +376,8 @@ export function Deck({
   const ai = draft.gpt;
   const [round, shuffle] = useState(0);
   const deck = useRef<HTMLDivElement>(null);
-  function change(changes: Partial<Draft>) {
-    update({ ...draft, ...changes, key: requestKey() });
+  function change(changes: Pick<Draft, "picks"> | Pick<Draft, "partner">) {
+    update({ ...draft, ...changes, consent: false, key: requestKey() });
   }
   function pick(i: number) {
     haptic();
@@ -448,39 +471,60 @@ export function Deck({
               <Sun className="astro" />
               <h2>{dayLabel(m.today, true)}</h2>
               <p>
-                Положение Солнца, Луны и планет на 12:00 UTC.
+                Тема дня по Луне, пример из жизни и одно действие, которое можно
+                попробовать.
                 {!m.profile.birth &&
-                  " Для прогноза по знаку можно указать дату рождения в профиле."}
+                  " Для совета по вашему знаку добавьте дату рождения в профиль."}
               </p>
             </>
           ) : (
             <>
-              <Orbit className="astro" />
+              {needsPartner ? (
+                <Heart className="astro" />
+              ) : (
+                <Orbit className="astro" />
+              )}
+              <h2>
+                {needsPartner
+                  ? "О чём поговорить вдвоём?"
+                  : "Что попробовать сегодня?"}
+              </h2>
+              <p>
+                {needsPartner
+                  ? "По двум датам подберём пример из жизни пары, фразу для разговора и задание на двоих. Если уже вводили эти даты, перечитайте результат в истории бесплатно."
+                  : "Свяжем число пути с числом дня. Вы получите пример, небольшой шаг и вопрос для дневника. Значения чисел можно открыть отдельно."}
+              </p>
               <p>
                 Ваша дата рождения:{" "}
                 {m.profile.birth ? dayLabel(m.profile.birth) : "…"}
               </p>
               {needsPartner && (
-                <label>
-                  Дата рождения партнёра
-                  <input
-                    type="date"
-                    min="1900-01-01"
-                    max={m.today}
-                    required
-                    value={partner}
-                    onChange={(e) => change({ partner: e.target.value })}
-                  />
-                </label>
+                <>
+                  <label>
+                    Дата рождения партнёра
+                    <input
+                      type="date"
+                      min="1900-01-01"
+                      max={m.today}
+                      required
+                      value={partner}
+                      onChange={(e) => change({ partner: e.target.value })}
+                    />
+                  </label>
+                  <small>
+                    Используйте дату с согласия партнёра. В истории останутся
+                    только его знак и число, без самой даты.
+                  </small>
+                </>
               )}
             </>
           )}
         </div>
       )}
-      {ai && (
+      {ai && picks.length === n && (
         <GptConsent
           checked={consent}
-          onChange={(v) => change({ consent: v })}
+          onChange={(consent) => update({ ...draft, consent })}
         />
       )}
       <button
@@ -510,23 +554,26 @@ export function Deck({
             : "Сейчас GPT недоступен. Запрос не списан."
           : daily
             ? "Бесплатно · один результат на день"
-            : `Стоимость — 1 запрос · доступно ${m.left}`}
+            : `1 обычный запрос из ${m.left} · GPT не расходуется`}
       </p>
     </div>
   );
 }
 
 export function Interpretation({
+  m,
   r,
   learn,
 }: {
+  m: Account;
   r: Reading;
   learn: (id: number) => void;
 }) {
   return (
     <article>
       <p className="kicker">
-        {dayLabel(r.day)} · {r.spread}
+        {dayLabel(r.day)}
+        {!r.guide && ` · ${r.spread}`}
         {r.source === "ai" && " · GPT"}
       </p>
       {r.question && <h2 className="reading-question">{r.question}</h2>}
@@ -565,30 +612,8 @@ export function Interpretation({
           Нажмите на карту, чтобы изучить её значение бесплатно
         </p>
       )}
-      {r.source === "local" && r.cards.length > 0 && (
-        <p className="note">
-          Общие значения карт для самостоятельного прочтения
-        </p>
-      )}
-      <div className="insight">
-        {r.sections ? (
-          r.sections.map(({ title, text }, i) => (
-            <div key={i}>
-              <h2>
-                {title === "Совет на день" && <Moon />}
-                {title}
-              </h2>
-              {r.source !== "ai" && r.cards.length > 1 && r.cards[i] && (
-                <small className="gold">{r.cards[i].theme}</small>
-              )}
-              <p>{text}</p>
-            </div>
-          ))
-        ) : (
-          <p>{r.answer}</p>
-        )}
-      </div>
-      {!!Object.keys(r.facts || {}).length && (
+      {r.guide ? <GuidedReading r={r} /> : <CardAnswer m={m} r={r} />}
+      {!r.guide && !r.cards.length && !!Object.keys(r.facts || {}).length && (
         <details className="panel">
           <summary>Данные расчёта</summary>
           {Object.entries(r.facts).map(([k, v]) => (

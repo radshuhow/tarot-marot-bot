@@ -62,6 +62,8 @@ export function Journal({
         r.day,
         dayLabel(r.day),
         r.spread,
+        r.guide && r.sections?.[0]?.title,
+        r.facts?.["Знак партнёра"],
         r.note,
         ...(r.insights?.map((a) => a.followup) || []),
         ...r.cards.map((c) => c.name),
@@ -151,7 +153,7 @@ export function Journal({
               : writing
                 ? "После расклада оставьте заметку. Здесь можно будет найти её по тексту."
                 : favorites
-                  ? "Нажмите «Сохранить» под результатом, чтобы он появился здесь."
+                  ? "Нажмите «В избранное» под результатом, чтобы он появился здесь."
                   : "Здесь будут ваши карты дня, расклады и прогнозы."}
         </p>
       ) : (
@@ -171,7 +173,17 @@ export function Journal({
                 {dayLabel(r.day)} · {r.spread}
                 {(r.source === "ai" || !!r.insights?.length) && " · GPT"}
               </small>
-              <strong>{r.question || r.cards[0]?.name || r.spread}</strong>
+              <strong>
+                {r.question ||
+                  r.cards[0]?.name ||
+                  r.sections?.[0]?.title ||
+                  r.spread}
+              </strong>
+              {r.guide && r.spread === "Совместимость" && (
+                <small>
+                  {r.facts["Знак"]} и {r.facts["Знак партнёра"]}
+                </small>
+              )}
               {r.note && <small className="excerpt">{r.note}</small>}
             </span>
             {m.favorites.includes(r.reading_id) && (
@@ -283,7 +295,8 @@ export function Profile({
         <Star />
         <span>
           <strong>
-            {m.plan} · {m.left} запр.{m.gpt.paid && ` · GPT: ${m.gpt.left}`}
+            {m.plan} · Обычных: {m.left}
+            {m.gpt.paid && ` · GPT: ${m.gpt.left}`}
           </strong>
           <small>Тарифы и остаток запросов</small>
         </span>
@@ -439,127 +452,6 @@ export function Profile({
           </button>
         </div>
       )}
-    </>
-  );
-}
-
-function requestCount(n: number) {
-  const plural = new Intl.PluralRules("ru").select(n);
-  return `${n} ${plural === "one" ? "обычный запрос" : plural === "few" ? "обычных запроса" : "обычных запросов"}`;
-}
-
-export function Plans({
-  m,
-  invoice,
-  reason,
-  claim,
-}: {
-  m: Account;
-  invoice: (plan: string) => void;
-  reason: string;
-  claim: () => void;
-}) {
-  return (
-    <>
-      {reason && <p className="quote">{reason}</p>}
-      <div className="panel">
-        <h2>Осталось запросов: {m.left}</h2>
-        <p>
-          По тарифу — {m.funds.plan} · Бонусы — {m.funds.bonus} · Куплено —{" "}
-          {m.funds.purchased}
-        </p>
-        <p className="gold">
-          {m.gpt.paid
-            ? `GPT: ${m.gpt.left} из ${m.gpt.limit}`
-            : "GPT — только после оплаты"}
-        </p>
-        <small>
-          {m.plan === "DAY"
-            ? "Лимиты действуют 24 часа с оплаты, без обновления в полночь."
-            : `Лимит обновляется ${m.plan === "FREE" ? "1-го числа месяца" : "каждый день"} в 00:00 (${m.profile.zone || "UTC"}).`}{" "}
-          Карта дня и гороскоп бесплатны. Бонусы не добавляют запросов GPT.
-        </small>
-        {!m.bonus_claimed && (
-          <button className="secondary full" onClick={claim}>
-            Забрать бонус дня · +1
-          </button>
-        )}
-      </div>
-      {Object.entries(m.plans)
-        .filter(
-          ([k]) =>
-            k !== "DAY" || m.stars.DAY || m.demo_plans || m.plan === "DAY",
-        )
-        .map(([k, v]) => (
-          <div
-            key={k}
-            className={`panel plan ${m.plan === k ? "current" : ""} ${k === "DAY" ? "day-pass" : ""}`}
-          >
-            <div className="fact">
-              <h2>{k === "DAY" ? "24 часа" : k}</h2>
-              {m.plan === k && <span className="tag">Ваш тариф</span>}
-              <strong>
-                {m.stars[k]
-                  ? `${m.stars[k]} ★`
-                  : k === "FREE"
-                    ? "Бесплатно"
-                    : m.demo_plans
-                      ? `≈ ${v.rub} ₽`
-                      : null}
-              </strong>
-            </div>
-            <p>
-              {requestCount(v.limit)}
-              {v.gpt_limit > 0 && (
-                <span className="gold"> + {v.gpt_limit} GPT</span>
-              )}{" "}
-              {k === "FREE" ? "в месяц" : k === "DAY" ? "на 24 часа" : "в день"}
-            </p>
-            <small>
-              {["VIP", "PREMIUM"].includes(k)
-                ? "Все расклады, совместимость и нумерология"
-                : "Базовые расклады"}
-              {v.gpt_limit > 0 &&
-                (m.test || m.gpt.ready) &&
-                " · Свой вопрос или разбор с GPT"}
-            </small>
-            {v.gpt_limit > 0 && !m.gpt.ready && (
-              <small>
-                {m.test ? "Демо без генерации GPT" : "GPT сейчас недоступен"}
-              </small>
-            )}
-            {m.plan === k && m.expires && (
-              <small>
-                Действует до{" "}
-                {new Date(m.expires).toLocaleString("ru", {
-                  timeZone: m.profile.zone || "UTC",
-                  day: "numeric",
-                  month: "long",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}{" "}
-                ({m.profile.zone || "UTC"})
-              </small>
-            )}
-            {m.demo_plans && m.plan !== k && (
-              <button className="secondary full" onClick={() => invoice(k)}>
-                Попробовать {k} в демо
-              </button>
-            )}
-            {m.stars[k] && (
-              <button className="primary full" onClick={() => invoice(k)}>
-                {m.plan === k ? "Продлить" : "Выбрать"} на{" "}
-                {m.plan_days[k] === 1 ? "24 часа" : `${m.plan_days[k]} дней`} ·{" "}
-                {m.stars[k]} ★
-              </button>
-            )}
-          </div>
-        ))}
-      <p className="muted">
-        {Object.keys(m.stars).length
-          ? "Без автопродления. При смене тарифа остаток срока не переносится. Помощь: /paysupport в чате с ботом."
-          : "Покупки сейчас недоступны. Цены в рублях указаны для справки."}
-      </p>
     </>
   );
 }

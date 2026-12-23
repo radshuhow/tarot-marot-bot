@@ -28,7 +28,8 @@ import {
   inTelegram,
   requestKey,
 } from "./client";
-import { Journal, Plans, Profile } from "./account";
+import { Journal, Profile } from "./account";
+import { PlanGoal, Plans } from "./plans";
 import { InterviewScreen } from "./setup";
 import { Library, Reflection } from "./diary";
 import { GptStart, Insights, gptTitle } from "./gpt";
@@ -49,6 +50,8 @@ import "@fontsource/cormorant-garamond/latin-600.css";
 import "./style.css";
 import "./personal.css";
 import "./gpt.css";
+import "./guide.css";
+import "./plans.css";
 
 tg.ready();
 if (inTelegram) {
@@ -159,7 +162,7 @@ function Shell({
   const page = stack[stack.length - 1];
   const office = page === "Управление";
   const [message, notify] = useState("");
-  const [reason, explain] = useState("");
+  const [goal, explain] = useState<PlanGoal>({});
   const [filter, search] = useState("");
   const [group, expand] = useState("");
   const [question, ask] = useState({ text: "", gpt: false });
@@ -172,7 +175,12 @@ function Shell({
   const running = useRef(false);
   const [needBirth, birthPrompt] = useState(false);
   const saved = result && m.favorites.includes(result.reading_id);
-  const title = page === "Выбор карт" ? draft?.spread : page;
+  const title =
+    page === "Выбор карт"
+      ? draft?.spread
+      : page === "Результат" && result?.guide
+        ? result.spread
+        : page;
   const active =
     tabs.filter(([name]) => stack.includes(name)).at(-1)?.[0] || home;
   useEffect(() => {
@@ -187,7 +195,7 @@ function Shell({
   useEffect(() => {
     document.title = `${m.brand} · ${title}`;
     window.scrollTo(0, 0);
-  }, [title, m.brand]);
+  }, [page, title, m.brand]);
   useEffect(() => {
     if (!message) return;
     const timer = window.setTimeout(() => notify(""), 5200);
@@ -231,15 +239,16 @@ function Shell({
         notify("Данные не обновились. Проверьте подключение.");
     } catch (e) {
       notify(e instanceof Error ? e.message : "Не удалось выполнить действие");
-      if (sync && m.gpt.paid) void refresh();
+      if (page === "Тарифы" || (sync && m.gpt.paid)) await refresh();
     } finally {
       running.current = false;
       wait(false);
     }
   }
-  function plans(text = "") {
-    explain(text);
+  function plans(intent: PlanGoal = {}) {
+    explain(intent);
     if (page !== "Тарифы") nav("Тарифы");
+    else window.scrollTo(0, 0);
   }
   function open(r: Reading) {
     show(r);
@@ -271,15 +280,15 @@ function Shell({
       return;
     }
     if (locked(m, spread)) {
-      plans("Для этой практики нужен Premium или VIP.");
+      plans({ spread, question: q, gpt });
       return;
     }
     if (gpt && !m.ai) {
-      plans("Для разбора нужен доступный запрос GPT.");
+      plans({ spread, question: q, gpt });
       return;
     }
     if (!gpt && !m.left && spread !== dailyCard && spread !== "Гороскоп") {
-      plans("Запросы закончились. Карта дня и гороскоп по-прежнему доступны.");
+      plans({ spread, question: q, more: true });
       return;
     }
     update({
@@ -297,6 +306,10 @@ function Shell({
       return;
     }
     nav("Выбор карт");
+  }
+  function resume() {
+    back();
+    if (goal.spread) start(goal.spread, goal.question, goal.gpt);
   }
   function claim() {
     run(async () => {
@@ -321,6 +334,7 @@ function Shell({
         await client.invalidateQueries({ queryKey: ["gpt"] });
       }
       haptic();
+      update(undefined);
       show(reading);
       route((prev) => [...prev.slice(0, -1), "Результат"]);
     });
@@ -329,8 +343,8 @@ function Shell({
     if (m.demo_plans) {
       run(async () => {
         await api("demo/plan/" + plan, "POST");
-        explain("");
         notify(`Демо · выбран ${plan}`);
+        window.scrollTo(0, 0);
       });
       return;
     }
@@ -339,7 +353,12 @@ function Shell({
       return;
     }
     run(async () => {
-      const url = await api<string>("invoice/" + plan, "POST");
+      const url = await api<string>("invoice/" + plan, "POST", {
+        current_plan: m.plan,
+        stars: m.stars[plan],
+        limit: m.plans[plan].limit,
+        gpt_limit: m.gpt.ready ? m.plans[plan].gpt_limit : 0,
+      });
       tg.openInvoice(url, async (status) => {
         if (status === "paid") {
           notify("Оплата получена. Проверяем активацию…");
@@ -349,6 +368,7 @@ function Shell({
             const next = client.getQueryData<Account>(["me"]);
             if (next?.plan === plan && next.expires !== m.expires) {
               notify("Тариф активирован");
+              window.scrollTo(0, 0);
               return;
             }
           }
@@ -395,14 +415,21 @@ function Shell({
           </nav>
           <button
             className="balance"
-            aria-label={`Тарифы: ${m.plan}, запросов ${m.left}`}
+            aria-label={`Тарифы: ${m.plan}, обычных запросов ${m.left}, ответов GPT ${m.gpt.left}`}
             disabled={busy}
             onClick={() => plans()}
           >
             {m.plan}
             <span />
-            <Sparkles />
+            <Layers3 />
             {m.left}
+            {m.gpt.paid && (
+              <>
+                <span />
+                <Sparkles />
+                {m.gpt.left}
+              </>
+            )}
           </button>
         </header>
       )}
@@ -423,6 +450,7 @@ function Shell({
               bonus={claim}
               pick={choose}
               library={() => nav("Библиотека карт")}
+              revisit={open}
             />
           )}
           {page === "Библиотека карт" && <Library learn={learn} />}
@@ -435,11 +463,7 @@ function Shell({
               value={personalQuestion}
               write={write}
               choose={(q) => choose(q, true)}
-              plans={() =>
-                plans(
-                  "GPT доступен после оплаты. Обычные запросы и бонусы считаются отдельно.",
-                )
-              }
+              plans={() => plans({ gpt: true })}
               history={() => {
                 toggle("GPT");
                 nav(journal);
@@ -477,7 +501,7 @@ function Shell({
           )}
           {page === "Результат" && result && (
             <>
-              <Interpretation r={result} learn={learn} />
+              <Interpretation m={m} r={result} learn={learn} />
               <div className="actions">
                 <button
                   className="secondary"
@@ -498,7 +522,7 @@ function Shell({
                   }
                 >
                   {saved ? <Check /> : <Bookmark />}
-                  {saved ? "В избранном" : "Сохранить"}
+                  {saved ? "В избранном" : "В избранное"}
                 </button>
                 <button
                   className="secondary"
@@ -521,6 +545,18 @@ function Shell({
                   Копировать
                 </button>
               </div>
+              <div className="saved-hint">
+                <small>Повторный просмотр бесплатный</small>
+                <button
+                  onClick={() =>
+                    document
+                      .getElementById("reflection")
+                      ?.scrollIntoView({ block: "center" })
+                  }
+                >
+                  К заметке
+                </button>
+              </div>
               <Insights
                 key={result.reading_id}
                 m={m}
@@ -528,11 +564,7 @@ function Shell({
                 show={show}
                 run={run}
                 notify={notify}
-                plans={() =>
-                  plans(
-                    "Выберите тариф для разбора без повторного вытягивания карт.",
-                  )
-                }
+                plans={() => plans({ gpt: true })}
               />
               <Reflection m={m} r={result} run={run} notify={notify} />
               <button
@@ -577,7 +609,13 @@ function Shell({
             </>
           )}
           {page === "Тарифы" && (
-            <Plans m={m} invoice={invoice} reason={reason} claim={claim} />
+            <Plans
+              m={m}
+              invoice={invoice}
+              goal={goal}
+              claim={claim}
+              resume={resume}
+            />
           )}
           {office && (
             <React.Suspense

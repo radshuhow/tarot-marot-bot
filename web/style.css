@@ -913,17 +913,6 @@ input[type="date"] {
 .fact > span {
   color: var(--fog);
 }
-.plan .fact,
-.plan h2 {
-  margin: 0;
-}
-.plan strong {
-  margin-left: auto;
-  color: var(--gold);
-}
-.current {
-  border-color: #dbb88188;
-}
 .toast {
   position: fixed;
   z-index: 3;
@@ -1177,6 +1166,14 @@ input[type="date"] {
   }
 }
 @media (max-width: 370px) {
+  .balance {
+    gap: 5px;
+    padding-inline: 8px;
+  }
+  .balance svg {
+    margin-right: 0;
+    width: 14px;
+  }
   main {
     padding-inline: 12px;
   }

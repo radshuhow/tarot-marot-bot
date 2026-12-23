@@ -11,6 +11,13 @@ export type InsightMode = "synthesis" | "steps" | "clarify";
 export interface Section {
   title: string;
   text: string;
+  kind?: "lead" | "example" | "phrase" | "step" | "repair";
+}
+export interface Guide {
+  basis: Section[];
+  journal: string;
+  followup: string;
+  voices?: [string, string];
 }
 export interface Reading {
   reading_id: number;
@@ -20,11 +27,17 @@ export interface Reading {
   cards: Card[];
   facts: Record<string, string | number>;
   answer: string;
+  original?: string;
   sections?: Section[];
+  guide?: Guide;
   insights?: { mode: InsightMode; followup: string; sections: Section[] }[];
   source?: "book" | "ai" | "local";
   note?: string;
 }
+export type GuideExample = Pick<
+  Reading,
+  "spread" | "facts" | "sections" | "guide" | "original"
+>;
 export interface Interview {
   token: string;
   stage: string;

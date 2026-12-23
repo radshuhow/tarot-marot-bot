@@ -28,20 +28,26 @@ const starters: Record<string, string> = {
 };
 
 function status(m: Account) {
-  if (m.test) return "В демо отправка в GPT и оплата отключены.";
+  if (m.test) return "В демо нет оплаты и отправки в GPT.";
   if (!m.gpt.ready) return "GPT сейчас недоступен. Обычные расклады работают.";
   if (!m.gpt.paid && m.plan !== "FREE")
     return "Платёж не подтверждён. Не оплачивайте повторно, напишите боту /paysupport.";
+  if (
+    !m.gpt.paid &&
+    !Object.keys(m.stars).some((code) => m.plans[code].gpt_limit)
+  )
+    return "Тарифы с GPT сейчас недоступны. Обычные расклады работают.";
   if (!m.gpt.paid)
-    return "Для GPT нужен оплаченный тариф. Бонусы действуют только на обычные расклады.";
+    return "Для GPT нужна оплата в Stars. Бонусы действуют только на обычные расклады.";
   if (m.gpt.busy) return "Предыдущий ответ ещё готовится.";
   if (m.gpt.blocked)
     return "Лимит попыток исчерпан. Помощь в боте: /paysupport.";
+  if (!m.gpt.limit) return "В вашем тарифе нет ответов GPT.";
   if (!m.gpt.left)
     return m.plan === "DAY"
-      ? "Запросы пропуска использованы."
-      : `Запросы GPT обновятся в 00:00 (${m.profile.zone || "UTC"}).`;
-  return `Запросов GPT: ${m.gpt.left} из ${m.gpt.limit}`;
+      ? "Ответы GPT по пропуску использованы."
+      : `Лимит GPT обновится в 00:00 (${m.profile.zone || "UTC"}), если тариф ещё действует.`;
+  return `Осталось ответов GPT: ${m.gpt.left} из ${m.gpt.limit}`;
 }
 
 export function GptLink({ m, open }: { m: Account; open: () => void }) {
@@ -56,7 +62,7 @@ export function GptLink({ m, open }: { m: Account; open: () => void }) {
         <small>
           {m.gpt.paid
             ? `Свой вопрос · осталось ${m.gpt.left}`
-            : "Свой вопрос и разбор карт"}
+            : "Свой вопрос, разбор и первый шаг"}
         </small>
       </span>
       {m.stars.DAY ? (
@@ -83,24 +89,36 @@ export function GptConsent({
         onChange={(e) => onChange(e.target.checked)}
       />
       <span>
-        Разрешаю отправить в OpenAI текст вопроса, карты, тип и день расклада,
-        язык, тему и расчётные показатели. Заметки, имя и даты рождения из
-        профиля не передаются.
+        Разрешаю отправить в OpenAI вопрос и уточнение, карты, тип и день
+        расклада, язык, тему и результаты расчёта. Имя и дата рождения из
+        профиля, дата партнёра и заметки не передаются.
       </span>
     </label>
   );
 }
 
 function Access({ m, plans }: { m: Account; plans: () => void }) {
+  const offers = Object.keys(m.stars).filter((k) => m.plans[k].gpt_limit > 0);
+  const higher = offers.some(
+    (k) => m.plan === "DAY" || m.plans[k].gpt_limit > m.gpt.limit,
+  );
   return (
     <>
       <small>{status(m)}</small>
       {(m.test ||
         (m.gpt.ready &&
-          (m.plan === "FREE" || (m.gpt.paid && !m.gpt.left)))) && (
+          !m.gpt.busy &&
+          !m.gpt.blocked &&
+          offers.length > 0 &&
+          (m.plan === "FREE" || (m.gpt.paid && !m.gpt.left && higher)))) && (
         <button className="secondary full" onClick={plans}>
           <LockKeyhole />
-          Тарифы{m.stars.DAY ? ` · 24 часа за ${m.stars.DAY} ★` : ""}
+          {m.plan === "DAY"
+            ? "Тарифы на 30 дней"
+            : m.gpt.paid
+              ? "Больше ответов в день"
+              : "Тарифы с GPT"}
+          {m.stars.DAY ? ` · 24 часа за ${m.stars.DAY} ★` : ""}
         </button>
       )}
     </>
@@ -211,17 +229,17 @@ const modes = {
   synthesis: {
     title: "Смысл",
     icon: Orbit,
-    hint: "Как детали связаны между собой? GPT предложит другой взгляд на ситуацию.",
+    hint: "GPT свяжет детали и покажет другой взгляд на ту же ситуацию.",
   },
   steps: {
     title: "Три шага",
     icon: Footprints,
-    hint: "Превратите результат в три небольших действия, которые можно попробовать.",
+    hint: "Получите один план из трёх небольших действий. Все три шага входят в один ответ.",
   },
   clarify: {
     title: "Уточнить",
     icon: MessageCircle,
-    hint: "Задайте вопрос по тому же раскладу. Не указывайте имена, даты и контакты.",
+    hint: "Добавьте свои обстоятельства или измените пример. Не указывайте имена, даты и контакты.",
   },
 };
 
@@ -247,6 +265,18 @@ export function Insights({
   const latest = useRef<HTMLDetailsElement>(null);
   const cache = useQueryClient();
   const answers = reading.insights || [];
+  const starter =
+    reading.guide?.followup ||
+    (reading.spread === "Карта дня"
+      ? "У меня сегодня важный разговор. Как применить совет этой карты?"
+      : "Что из этого я могу проверить на практике уже на этой неделе?");
+  const canSuggest = !answers.some((a) => a.followup === starter);
+  const context =
+    reading.spread === "Совместимость"
+      ? "Опишите, о чём вы спорите. GPT поможет подобрать слова для вашей ситуации, не пытаясь угадать мысли партнёра."
+      : reading.cards.length > 0
+        ? "Добавьте свои обстоятельства. GPT разберёт их по тем же картам, без нового расклада."
+        : "Расскажите, к какому делу хотите применить совет. GPT предложит шаги по этому же расчёту.";
   const followup =
     mode === "clarify" ? question.trim().replace(/\s+/g, " ") : "";
   const same =
@@ -292,8 +322,9 @@ export function Insights({
     <div className="panel oracle-extra">
       <h2>
         <WandSparkles />
-        Разбор с GPT
+        {answers.length ? "Сохранено · GPT" : "Разбор с GPT"}
       </h2>
+      {!answers.length && <p>{context}</p>}
       {answers.map((a, i) => (
         <details
           className="oracle-answer"
@@ -330,7 +361,9 @@ export function Insights({
       {!!available.length &&
         (m.ai ? (
           <>
-            <small>{status(m)} · Без нового расклада</small>
+            <small className="gold">
+              {status(m)}. Каждый вариант ниже — один отдельный ответ.
+            </small>
             <div className="oracle-modes">
               {available.map((k) => {
                 const Icon = modes[k].icon;
@@ -353,17 +386,36 @@ export function Insights({
               <div className="oracle-options">
                 <p>{modes[mode].hint}</p>
                 {mode === "clarify" && (
-                  <textarea
-                    rows={2}
-                    maxLength={240}
-                    value={question}
-                    onChange={(e) => {
-                      write(e.target.value);
-                      allow(false);
-                    }}
-                    aria-label="Уточняющий вопрос"
-                    placeholder="Что я могу не замечать?"
-                  />
+                  <>
+                    {canSuggest && !question && (
+                      <button
+                        className="starter-question"
+                        onClick={() => {
+                          write(starter);
+                          allow(false);
+                        }}
+                      >
+                        <small>Вставить пример вопроса</small>
+                        {starter}
+                      </button>
+                    )}
+                    <textarea
+                      rows={3}
+                      maxLength={240}
+                      value={question}
+                      onChange={(e) => {
+                        write(e.target.value);
+                        allow(false);
+                      }}
+                      aria-label="Уточняющий вопрос"
+                      placeholder="Что я могу не замечать?"
+                    />
+                    <small>
+                      Осталось уточнений к этому результату:{" "}
+                      {3 - answers.filter((a) => a.mode === "clarify").length}{" "}
+                      из 3.
+                    </small>
+                  </>
                 )}
                 {same ? (
                   <small>
@@ -390,10 +442,14 @@ export function Insights({
         ) : (
           <>
             {!answers.length && (
-              <p>
-                Свяжите детали, получите план из трёх шагов или уточните ответ
-                без нового расклада.
-              </p>
+              <details className="oracle-answer">
+                <summary>Пример уточнения · 1 ответ GPT</summary>
+                <p>{starter}</p>
+                <small>
+                  Вместо уточнения можно выбрать общий смысл или план из трёх
+                  шагов. Каждый вариант — один ответ GPT.
+                </small>
+              </details>
             )}
             <Access m={m} plans={plans} />
           </>

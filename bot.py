@@ -23,7 +23,7 @@ from sqlalchemy import select
 import gpt
 from access import remember_username, role_for
 from api import Draw, draw, zone_locked
-from billing import account, prices, today_for
+from billing import account, offers, today_for
 from catalog import PLAN_DAYS, QUESTION_ALIASES, ROOT
 from models import Event, Item, Session, settings
 from personal import FOCUS, StaleStep, advance, begin, portrait, prompt
@@ -52,10 +52,11 @@ def home_message(user):
     lines.extend(
         [
             "",
-            f"Карта дня и гороскоп — бесплатно. Ваш тариф: {user.plan}. Ежедневный бонус — ещё один запрос.",
-            "Карты дают повод для размышления, а не точные предсказания.",
+            f"Ваш тариф: {user.plan}. Карта дня и гороскоп — бесплатно. Бонус дня даёт ещё один обычный расклад.",
+            "Выберите готовый вопрос и прочитайте совет карт. Вечером вернитесь в дневник и отметьте, что пригодилось.",
             "",
-            "Свой вопрос — /gpt · Только после оплаты и подтверждения",
+            "Свой вопрос с деталями — /gpt. Сравнить тарифы — /plans.",
+            "Карты помогают подумать, но не предсказывают будущее.",
             "Анкета — /profile · Выключить напоминания — /stop",
         ]
     )
@@ -241,22 +242,97 @@ async def support(m):
     )
 
 
-async def make_invoice(uid, plan):
+@dp.message(Command("plans"), F.chat.type == ChatType.PRIVATE)
+async def show_plans(m):
+    async with Session.begin() as db:
+        user = await account(db, m.from_user.id)
+        plans = (await db.get(Item, "plans")).data
+        ready = await gpt.ready(db)
+        choices = await offers(db, user, plans, ready)
+    lines = [
+        f"Ваш тариф: {user.plan}",
+        "",
+        f"Бесплатно: карта дня, гороскоп и дневник. На FREE обычных раскладов в месяц: {plans['FREE']['limit']}.",
+        "Обычный расклад даёт значения карт по готовому вопросу. Его можно сохранить и перечитать бесплатно.",
+    ]
+    if any(q["gpt_limit"] for q in choices.values()) or (
+        ready and plans[user.plan].get("gpt_limit")
+    ):
+        lines.extend(
+            [
+                "",
+                "С GPT можно описать свою ситуацию. Например: «Мне предлагают новую работу. Как обсудить гибкий график?» Вы получите разбор карт и пример следующего шага.",
+                "Свой вопрос, уточнение или план из трёх шагов — по одному ответу GPT. Бонусы их не заменяют.",
+            ]
+        )
+    else:
+        lines.append("Сейчас GPT не предлагается. Обычные расклады работают.")
+    goals = {
+        "DAY": "Попробовать на 24 часа",
+        "BASIC": "Базовые расклады каждый день",
+        "PREMIUM": "Все расклады, совместимость и нумерология",
+        "VIP": "Все практики для нескольких тем в день",
+    }
+    for key, goal in goals.items():
+        if key not in choices:
+            continue
+        quote = choices[key]
+        counts = f"Обычных: {quote['limit']}"
+        if quote["gpt_limit"]:
+            counts += f" · GPT: {quote['gpt_limit']}"
+        lines.extend(
+            [
+                "",
+                f"{key} · {quote['stars']} ★ · {goal}",
+                counts + (" за весь срок." if key == "DAY" else " в день, 30 дней."),
+            ]
+        )
+    lines.extend(
+        [
+            "",
+            "Оплата в Telegram Stars, без автопродления. При смене тарифа остаток срока не переносится. Продление не обновляет дневной лимит."
+            if choices
+            else "Новые покупки сейчас недоступны. Помощь — /paysupport.",
+        ]
+    )
+    await m.answer(
+        "\n".join(lines),
+        reply_markup=InlineKeyboardMarkup(
+            inline_keyboard=[
+                [web_button("Сравнить тарифы", "plans")],
+                [web_button("Готовые вопросы", "questions")],
+            ]
+        ),
+    )
+
+
+async def current_offer(db, user, plan):
+    plans = (await db.get(Item, "plans")).data
+    return (await offers(db, user, plans, await gpt.ready(db))).get(plan)
+
+
+async def make_invoice(uid, plan, shown=None):
     payload = f"invoice:{uuid4()}"
     async with Session.begin() as db:
         user = await account(db, uid)
-        if plan == "DAY" and not await gpt.day_for_sale(db, user):
+        quote = await current_offer(db, user, plan)
+        if not quote or (shown is not None and quote != shown):
             raise HTTPException(
-                409, "Пропуск на 24 часа сейчас недоступен. Обновите тарифы."
+                409,
+                "Условия изменились или тариф недоступен. Обновите тарифы перед оплатой.",
             )
-        plans = (await db.get(Item, "plans")).data
-        cost = prices(plans)[plan]
-        limits = plans[plan]
+        cost = quote["stars"]
         duration = "24 часа с момента оплаты" if plan == "DAY" else "30 дней"
-        terms = f"Обычные запросы: {limits['limit']}"
-        if limits.get("gpt_limit") and (await gpt.status(db, user))["ready"]:
-            terms += f", GPT: {limits['gpt_limit']}"
+        terms = f"Обычные расклады: {quote['limit']}"
+        if quote["gpt_limit"]:
+            terms += f", ответы GPT: {quote['gpt_limit']}"
+        else:
+            terms += ", без GPT"
         terms += " за весь срок" if plan == "DAY" else " в день"
+        if plan == user.plan:
+            terms += ". Продление не обновляет лимит сегодня"
+        elif user.plan != "FREE":
+            terms += f". Заменит {user.plan} без переноса оставшегося срока"
         db.add(
             Event(
                 uid=uid,
@@ -265,6 +341,7 @@ async def make_invoice(uid, plan):
                 data={
                     "plan": plan,
                     "stars": cost,
+                    "quote": quote,
                     "until": time.time() + 1800,
                 },
             )
@@ -321,15 +398,20 @@ async def checkout(q):
     async with Session.begin() as db:
         user = await account(db, q.from_user.id)
         invoice = await invoice_for(db, q.from_user.id, q)
-        current = prices((await db.get(Item, "plans")).data)
         ok = bool(
             invoice
             and invoice.data["plan"] in PLAN_DAYS
             and invoice.data["until"] > time.time()
-            and current.get(invoice.data["plan"]) == q.total_amount
             and invoice.data.get("checkout", q.id) == q.id
-            and (invoice.data["plan"] != "DAY" or await gpt.day_for_sale(db, user))
         )
+        if ok:
+            # Recheck advertised quotas and plan changes before Telegram can charge.
+            quote = await current_offer(db, user, invoice.data["plan"])
+            ok = (
+                quote is not None
+                and quote["stars"] == q.total_amount
+                and invoice.data.get("quote", quote) == quote
+            )
         if ok:
             # Serialize overlapping purchases while waiting for Telegram's confirmation.
             ok = not await db.scalar(
@@ -493,11 +575,17 @@ async def ask_gpt(m):
         text = "Платёж не подтверждён. Не платите повторно, напишите /paysupport."
     elif not access["paid"]:
         text = (
-            "GPT открывается после оплаты тарифа в Telegram Stars. "
-            "Бонусы не тратятся на GPT. Посмотреть варианты можно в тарифах."
+            "Ваш вопрос пока никуда не отправлен.\n\n"
+            "В обычном раскладе вы читаете значения карт по готовой теме. "
+            "GPT свяжет карты с вашей ситуацией и предложит следующий шаг. "
+            "Например, как заговорить о совместных планах, если вы часто спорите.\n\n"
+            "Один разбор — один ответ GPT. Нужна подтверждённая оплата в Stars и ваше согласие. "
+            "Бонусы действуют только на обычные расклады. Варианты — /plans."
         )
     elif access["busy"]:
         text = "Ваш ответ GPT уже готовится."
+    elif not access["limit"]:
+        text = "В вашем тарифе нет ответов GPT. Сравнить условия — /plans."
     elif access["blocked"] or not access["left"]:
         text = "Лимит GPT исчерпан. Сохранённые ответы доступны в истории."
     elif not question or len(question) > 500:
@@ -594,7 +682,7 @@ async def answer_text(m):
     command = m.text.split("@", 1)[0].lower()
     if command.startswith("/") and command not in ("/skip", "/cancel"):
         await m.answer(
-            "Меню — /start. Расклад — /gpt. Анкета — /profile. Поддержка — /paysupport."
+            "Меню — /start. Расклад — /gpt. Тарифы — /plans. Анкета — /profile. Поддержка — /paysupport."
         )
         return
     async with Session.begin() as db:
@@ -631,6 +719,9 @@ async def main(*, handle_signals=True):
                 ),
                 BotCommand(
                     command="gpt", description="Задать свой вопрос картам с GPT"
+                ),
+                BotCommand(
+                    command="plans", description="За что платить и как выбрать тариф"
                 ),
                 BotCommand(command="profile", description="Настроить профиль"),
                 BotCommand(command="stop", description="Выключить напоминания"),
