@@ -71,11 +71,12 @@ export function Plans({
   resume: () => void;
 }) {
   const numbers = goal.spread === "Нумерология";
+  const freeTest = m.plan === "FREE" && m.plans.FREE.unlimited_readings;
   const canContinue =
     goal.spread &&
     (goal.gpt
       ? m.ai
-      : (m.unlimited || m.left > 0) &&
+      : (m.plans[m.plan]?.unlimited_readings || m.left > 0) &&
         (!numbers || ["PREMIUM", "VIP", "UNLIMITED"].includes(m.plan)));
   const suggested = goal.gpt
     ? "UNLIMITED"
@@ -92,9 +93,11 @@ export function Plans({
           <Layers3 /> Ваш тариф · {m.plan}
         </h2>
         <p>
-          {m.unlimited
-            ? "Обычные расклады без ограничений."
-            : `Осталось: ${count(m.left)}. Один запрос — расклад из трёх карт${["PREMIUM", "VIP"].includes(m.plan) ? " или нумерология" : ""}.`}
+          {freeTest
+            ? "На время тестирования расклады по темам бесплатны и не ограничены по количеству."
+            : m.unlimited
+              ? "Обычные расклады без ограничений."
+              : `Осталось: ${count(m.left)}. Один запрос — расклад из трёх карт${["PREMIUM", "VIP"].includes(m.plan) ? " или нумерология" : ""}.`}
         </p>
         {m.gpt.paid && (
           <p>
@@ -114,12 +117,14 @@ export function Plans({
             по вашему времени.
           </p>
         )}
-        <small>
-          {m.plan === "FREE"
-            ? "Лимит обновляется первого числа месяца"
-            : "Дневной лимит обновляется в полночь"}{" "}
-          по вашему часовому поясу.
-        </small>
+        {!freeTest && (
+          <small>
+            {m.plan === "FREE"
+              ? "Лимит обновляется первого числа месяца"
+              : "Дневной лимит обновляется в полночь"}{" "}
+            по вашему часовому поясу.
+          </small>
+        )}
         {numbers && (
           <>
             <p>Нумерология доступна с Premium.</p>
@@ -171,7 +176,9 @@ export function Plans({
               <ChevronDown />
               <span className="offer-benefit">{benefits[code]}</span>
               <small className="offer-count">
-                {unlimited ? (
+                {free && plan.unlimited_readings ? (
+                  "Безлимитные расклады на время тестирования"
+                ) : unlimited ? (
                   <>
                     Безлимитные расклады и нумерология.
                     <br />

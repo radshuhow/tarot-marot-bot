@@ -53,6 +53,7 @@ interface Customer extends Identity {
   cost: number;
 }
 interface Profile extends Customer {
+  unlimited_readings: boolean;
   funds: { plan: number; bonus: number; purchased: number };
   quota: { paid: boolean; left: number; limit: number };
   can_credit?: boolean;
@@ -219,7 +220,7 @@ function CustomerCard({
                   ["Результаты / ответы Медиума", `${u.readings} / ${u.gpt}`],
                   [
                     "Остаток по тарифу",
-                    u.plan === "UNLIMITED" ? "Безлимит" : number(u.funds.plan),
+                    u.unlimited_readings ? "Безлимит" : number(u.funds.plan),
                   ],
                   [
                     "Бонусы / купленные",

@@ -19,7 +19,7 @@ from sqlalchemy.orm import aliased
 import gpt
 from access import cache, identity, remember_username, role_for
 from admin import router as admin_router
-from billing import account, balances, offers, period, today_for
+from billing import account, balances, offers, period, today_for, unlimited_readings
 from catalog import (
     BASE_PLANS,
     BASIC,
@@ -189,7 +189,10 @@ async def me(request: Request, uid: TelegramID, x_timezone: str = Header("")):
             history=[dict(reading(e), date=e.created) for e in history],
             stars={code: quote["stars"] for code, quote in quotes.items()},
             plans={
-                k: {field: plan[field] for field in ("rub", "limit", "gpt_limit")}
+                k: {
+                    **{field: plan[field] for field in ("rub", "limit", "gpt_limit")},
+                    "unlimited_readings": unlimited_readings(k),
+                }
                 for k, plan in plans.items()
             },
             plan_days=PLAN_DAYS,
@@ -358,11 +361,11 @@ async def draw(d: Draw, uid: TelegramID):
         if d.spread == "Нумерология" and not u.profile.get("birth"):
             raise HTTPException(422, "Укажите дату рождения в профиле")
         billing_period = period(u, today)
-        fund = "unlimited" if u.plan == "UNLIMITED" else "daily"
+        fund = "unlimited" if unlimited_readings(u.plan) else "daily"
         with_gpt = bool(
             question and question not in QUESTIONS and (custom or d.consent)
         )
-        if not daily and not with_gpt and u.plan != "UNLIMITED":
+        if not daily and not with_gpt and fund != "unlimited":
             funds = await balances(db, u, today)
             fund = next((f for f, amount in funds.items() if amount), None)
             if not fund:

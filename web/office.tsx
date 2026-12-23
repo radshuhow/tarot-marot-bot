@@ -269,6 +269,12 @@ function Pricing({ desk }: { desk: Desk }) {
         Лимиты меняются для всех пользователей, в том числе действующих. Цены в
         Stars — для новых оплат. Включение продаж остаётся на сервере.
       </p>
+      {desk.account.plans.FREE.unlimited_readings && (
+        <p>
+          На Free включён тестовый безлимит. Месячный лимит начнёт действовать
+          после отключения тестового режима.
+        </p>
+      )}
       <fieldset disabled={!!proposal}>
         {Object.entries(plans).map(([key, v]) => (
           <div className="desk-card price-row" key={key}>

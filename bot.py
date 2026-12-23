@@ -55,6 +55,12 @@ def home_message(user):
     )
 
 
+def free_terms(limit):
+    if settings.free_unlimited_readings:
+        return "На время тестирования расклады по темам на Free без ограничений."
+    return f"Запросов в месяц на Free: {limit}."
+
+
 def interview_message(user, limit, error=None):
     step = prompt(user.profile)
     if not step:
@@ -68,7 +74,7 @@ def interview_message(user, limit, error=None):
     rows = []
     stage = step["stage"]
     if stage == "intro":
-        heading = f"✦ Аркана\n\nКарта дня и гороскоп — бесплатно. Запросов в месяц на Free: {limit}."
+        heading = f"✦ Аркана\n\nКарта дня и гороскоп — бесплатно. {free_terms(limit)}"
         rows.append([button("Начать анкету", "start")])
     elif stage == "review":
         heading = "✦ Ваш профиль"
@@ -234,7 +240,7 @@ async def show_plans(m):
     lines = [
         f"Ваш тариф: {user.plan}",
         "",
-        f"Бесплатно: карта дня, гороскоп и дневник. На FREE обычных раскладов в месяц: {plans['FREE']['limit']}.",
+        f"Бесплатно: карта дня, гороскоп и дневник. {free_terms(plans['FREE']['limit'])}",
         "Один запрос — расклад из трёх карт на вопрос из списка. Перечитывать можно бесплатно.",
     ]
     for code in PLAN_DAYS:

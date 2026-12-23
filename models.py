@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     bot_name: str = ""
     keitaro_url: str = ""
     brand: str = "Arcana AI"
+    free_unlimited_readings: bool = False
     stars: dict[
         Literal["DAY", "BASIC", "PREMIUM", "VIP", "UNLIMITED"], PositiveInt
     ] = {}

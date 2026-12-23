@@ -34,7 +34,10 @@ export interface Workspace {
   uid: number;
   permissions: (Area | "bonus" | "export")[];
   gpt: GptStats;
-  plans: Record<string, Account["plans"][string] & { stars?: number }>;
+  plans: Record<
+    string,
+    Omit<Account["plans"][string], "unlimited_readings"> & { stars?: number }
+  >;
   plans_version: number;
   questions: Account["questions"];
   questions_version: number;

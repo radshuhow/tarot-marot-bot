@@ -96,8 +96,10 @@ export function InterviewScreen({ m, step }: { m: Account; step: Interview }) {
           <h1 aria-live="polite">{step.title}</h1>
           {intro && (
             <p className="setup-benefit">
-              Карта дня и гороскоп бесплатны. Запросов в месяц на Free:{" "}
-              {m.plans.FREE.limit}.
+              Карта дня и гороскоп бесплатны.{" "}
+              {m.plans.FREE.unlimited_readings
+                ? "На время тестирования расклады по темам на Free без ограничений."
+                : `Запросов в месяц на Free: ${m.plans.FREE.limit}.`}
             </p>
           )}
           <p>

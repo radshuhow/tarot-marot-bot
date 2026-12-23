@@ -73,8 +73,13 @@ def period(user, today):
     return today.strftime("%Y-%m" if user.plan == "FREE" else "%Y-%m-%d")
 
 
+def unlimited_readings(plan):
+    # Only the local quota changes. Never use this to grant paid features.
+    return plan == "UNLIMITED" or (plan == "FREE" and settings.free_unlimited_readings)
+
+
 async def balances(db, u, today):
-    if u.plan == "UNLIMITED":
+    if unlimited_readings(u.plan):
         return {"plan": 0, "bonus": u.bonus, "purchased": u.purchased}
     if u.plan == "DAY":
         # Honour the local allowance of a previously purchased day pass.

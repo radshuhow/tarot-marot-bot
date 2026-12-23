@@ -173,6 +173,7 @@ function Shell({
   const running = useRef(false);
   const [needBirth, birthPrompt] = useState(false);
   const saved = result && m.favorites.includes(result.reading_id);
+  const unlimitedReadings = m.plans[m.plan]?.unlimited_readings;
   const showNote =
     result && (result.note || ![dailyCard, horoscope].includes(result.spread));
   const title =
@@ -284,7 +285,7 @@ function Shell({
     }
     if (
       !gpt &&
-      !m.unlimited &&
+      !unlimitedReadings &&
       !m.left &&
       spread !== dailyCard &&
       spread !== horoscope
@@ -406,14 +407,14 @@ function Shell({
           </nav>
           <button
             className="balance"
-            aria-label={`Тарифы: ${m.plan}, ${m.unlimited ? "безлимитные расклады" : `запросов ${m.left}`}`}
+            aria-label={`Тарифы: ${m.plan}, ${unlimitedReadings ? "безлимитные расклады" : `запросов ${m.left}`}`}
             disabled={busy}
             onClick={() => plans()}
           >
             {m.plan}
             <span />
             <Layers3 />
-            {m.unlimited ? "∞" : m.left}
+            {unlimitedReadings ? "∞" : m.left}
             {m.gpt.paid && (
               <>
                 <span />

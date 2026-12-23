@@ -23,6 +23,7 @@ def standalone(database, *, sample=False):
     env = dict(
         os.environ,
         MODE="test",
+        FREE_UNLIMITED_READINGS="false",
         BOT_TOKEN="",
         AI_KEY="",
         ADMIN_IDS="[1]",

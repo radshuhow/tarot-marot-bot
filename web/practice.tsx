@@ -421,7 +421,7 @@ export function Deck({
             : "Медиум недоступен. Запрос не списан."
           : daily
             ? "Бесплатно · один результат на день"
-            : m.unlimited
+            : m.plans[m.plan]?.unlimited_readings
               ? "Расклады без ограничений"
               : `1 запрос из ${m.left}`}
       </p>

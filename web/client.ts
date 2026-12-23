@@ -85,7 +85,15 @@ export interface Account {
   };
   plan: string;
   plan_days: Record<string, number>;
-  plans: Record<string, { rub: number; limit: number; gpt_limit: number }>;
+  plans: Record<
+    string,
+    {
+      rub: number;
+      limit: number;
+      gpt_limit: number;
+      unlimited_readings: boolean;
+    }
+  >;
   expires?: string;
   stars: Record<string, number>;
   today: string;

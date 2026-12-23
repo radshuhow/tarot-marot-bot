@@ -14,7 +14,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import gpt
 import reports
 from access import RIGHTS, identity, resolve_role, role_for
-from billing import account, balances, normalize_plan, prices, today_for
+from billing import (
+    account,
+    balances,
+    normalize_plan,
+    prices,
+    today_for,
+    unlimited_readings,
+)
 from models import AdminGrant, Event, Item, Session, User, settings
 
 router = APIRouter(prefix="/api/admin")
@@ -181,6 +188,7 @@ async def user_info(uid: UserID, op: Annotated[Operator, require("users")]):
         plan=user.plan,
         expires=user.expires,
         funds=await balances(db, user, today),
+        unlimited_readings=unlimited_readings(user.plan),
         quota=await gpt.allowance(db, user, today),
         **stats[uid],
     )

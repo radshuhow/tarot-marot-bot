@@ -293,7 +293,10 @@ export function Profile({
         <Star />
         <span>
           <strong>
-            {m.plan} · {m.unlimited ? "Безлимит" : `Запросов: ${m.left}`}
+            {m.plan} ·{" "}
+            {m.plans[m.plan]?.unlimited_readings
+              ? "Безлимит"
+              : `Запросов: ${m.left}`}
             {m.gpt.paid && ` · Медиум: ${m.gpt.left}`}
           </strong>
           <small>Тарифы и остаток запросов</small>

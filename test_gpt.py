@@ -130,6 +130,61 @@ async def test_catalog_upgrade_preserves_prices_and_later_edits(app, monkeypatch
             (await db.get(Item, "spreads")).data = catalog["spreads"]
 
 
+async def test_temporary_free_readings_preserve_quota_and_paid_boundaries(
+    app, monkeypatch
+):
+    c, uid, provider = app
+    question = next(iter(QUESTIONS))
+    preset = next(
+        q
+        for group in catalog["questions"].values()
+        for q in group
+        if q not in QUESTIONS
+    )
+
+    async def read(q):
+        return await c.post("/api/read", json=spread(question=q, consent=False))
+
+    for _ in range(3):
+        assert (await read(question)).is_success
+    assert (await read(question)).status_code == 402
+    async with Session.begin() as db:
+        user = await api.account(db, uid)
+        user.bonus, user.purchased = 2, 4
+
+    with monkeypatch.context() as active:
+        active.setattr(settings, "free_unlimited_readings", True)
+        for _ in range(5):
+            assert (await read(question)).json()["source"] == "book"
+            local = (await read(preset)).json()
+            assert local["source"] == "local"
+        me = (await c.get("/api/me")).json()
+        assert me["plan"] == "FREE" and me["plans"]["FREE"]["unlimited_readings"]
+        assert not me["unlimited"] and not me["ai"] and not me["gpt"]["paid"]
+        assert not me["plans"]["BASIC"]["unlimited_readings"]
+        assert (await c.post("/api/read", json=spread())).status_code == 403
+        assert (
+            await c.post("/api/read", json=spread(spread="Нумерология", picks=[]))
+        ).status_code == 403
+        assert (
+            await c.post(
+                f"/api/gpt/{local['reading_id']}",
+                json={"mode": "steps", "consent": True},
+            )
+        ).status_code == 403
+        message = SimpleNamespace(from_user=SimpleNamespace(id=uid), answer=AsyncMock())
+        await bot.show_plans(message)
+        assert "на Free без ограничений" in message.answer.await_args.args[0]
+
+    restored = (await c.get("/api/me")).json()
+    assert not restored["plans"]["FREE"]["unlimited_readings"]
+    assert restored["funds"] == {"plan": 0, "bonus": 2, "purchased": 4}
+    async with Session() as db:
+        debits = await db.scalars(select(Event.id).filter_by(uid=uid, kind="debit"))
+        assert len(debits.all()) == 3
+    provider.assert_not_awaited()
+
+
 async def test_free_daily_and_bonus_never_call_openai(app, monkeypatch):
     c, uid, provider = app
     monkeypatch.setattr(settings, "admin_ids", [uid])

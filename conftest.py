@@ -14,6 +14,7 @@ def pytest_configure(config):
     database = Path(folder.name) / "tests.sqlite"
     os.environ.update(
         MODE="test",
+        FREE_UNLIMITED_READINGS="false",
         DATABASE_URL=os.environ.get("ARCANA_TEST_DATABASE_URL")
         or f"sqlite+aiosqlite:///{database.as_posix()}",
         BOT_TOKEN="",
