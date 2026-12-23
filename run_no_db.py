@@ -52,11 +52,13 @@ def tunnel(port):
                 process.terminate()
 
 
-async def serve(listener, telegram):
+async def serve(listener, telegram, sample=False):
     # Configure the database before importing modules that create the engine.
     api = importlib.import_module("api")
     seed = importlib.import_module("seed")
     await seed.seed()
+    if sample:
+        await importlib.import_module("demo_data").examples(owner=True)
     server = uvicorn.Server(
         uvicorn.Config(
             api.app,
@@ -98,6 +100,11 @@ def main():
     parser.add_argument(
         "--admin", action="store_true", help="Enable admin tools in the local demo"
     )
+    parser.add_argument(
+        "--sample",
+        action="store_true",
+        help="Separate fictional staff demo; requires --demo --admin",
+    )
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
@@ -108,8 +115,12 @@ def main():
     telegram = bool(os.getenv("BOT_TOKEN")) and not args.demo
     if args.admin and telegram:
         parser.error("--admin requires --demo")
+    if args.sample and not (args.admin and args.demo):
+        parser.error("--sample requires --demo --admin")
     DATA.mkdir(exist_ok=True)
     filename = "telegram.sqlite" if telegram else "demo.sqlite"
+    if args.sample:
+        filename = "sample-office.sqlite"
     os.environ.update(
         MODE="production" if telegram else "test",
         DATABASE_URL="sqlite+aiosqlite:///" + (DATA / filename).as_posix(),
@@ -138,7 +149,7 @@ def main():
                 print(f"Telegram Mini App: {url}", flush=True)
                 asyncio.run(serve(listener, True))
             return
-        asyncio.run(serve(listener, telegram))
+        asyncio.run(serve(listener, telegram, args.sample))
 
 
 if __name__ == "__main__":

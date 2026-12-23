@@ -166,6 +166,14 @@
   margin: 5px 0 9px;
   font-size: 36px;
 }
+.profile-id {
+  color: var(--fog);
+  font-size: 13px;
+  margin: -12px 0 -6px;
+}
+.profile-id svg {
+  width: 15px;
+}
 .portrait div:last-child {
   text-align: center;
 }

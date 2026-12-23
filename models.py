@@ -1,7 +1,7 @@
-from datetime import datetime, timezone
-from typing import Literal
+from datetime import UTC, datetime
+from typing import Annotated, Literal
 
-from pydantic import Field, PositiveInt
+from pydantic import Field, PositiveInt, StrictInt
 from pydantic_settings import BaseSettings
 from sqlalchemy import (
     JSON,
@@ -9,8 +9,10 @@ from sqlalchemy import (
     Column,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
+    event,
     func,
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -27,7 +29,7 @@ class Settings(BaseSettings):
     redis_url: str = f"unix://{ROOT}/.local/redis.sock"
     bot_token: str = ""
     app_url: str = ""
-    admin_ids: list[int] = []
+    admin_ids: list[Annotated[StrictInt, Field(gt=0, lt=2**53)]] = []
     ai_url: str = "https://api.openai.com/v1"
     ai_key: str = Field(default="", repr=False)
     ai_model: str = "gpt-6-luna"
@@ -48,6 +50,15 @@ insert = sqlite_insert if local else pg_insert
 Session = async_sessionmaker(engine, expire_on_commit=False)
 
 
+if local:
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def sqlite_text_search(connection, _):
+        connection.create_function(
+            "arcana_lower", 1, lambda value: str(value or "").lower()
+        )
+
+
 class Base(DeclarativeBase):
     pass
 
@@ -63,7 +74,7 @@ class User(Base):
     source = Column(String)
     joined = Column(
         DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
         server_default=func.now(),
     )
 
@@ -74,8 +85,17 @@ class Item(Base):
     data = Column(JSON, nullable=False)
 
 
+class AdminGrant(Base):
+    __tablename__ = "admin_grants"
+    uid = Column(ForeignKey("users.id"), primary_key=True, autoincrement=False)
+    role = Column(String(24), nullable=False)
+    version = Column(Integer, nullable=False)
+    updated = Column(DateTime(timezone=True), nullable=False)
+
+
 class Event(Base):
     __tablename__ = "events"
+    __table_args__ = (Index("ix_events_kind_created", "kind", "created"),)
     id = Column(Integer, primary_key=True)
     uid = Column(ForeignKey("users.id"), index=True, nullable=False)
     kind = Column(String, index=True)

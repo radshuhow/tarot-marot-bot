@@ -13,7 +13,6 @@ import {
 import { Account, Reading, api, copy, dayLabel, timeZone } from "./client";
 import { Portrait } from "./setup";
 import { WeekView, normalize } from "./diary";
-import { Meter, GptStats } from "./gpt";
 
 export type Run = (fn: () => Promise<void>, sync?: boolean) => void;
 export function Journal({
@@ -195,6 +194,58 @@ export function Journal({
   );
 }
 
+function SupportHistory() {
+  const [open, toggle] = useState(false);
+  const statuses = { open: "Принято", working: "В работе", closed: "Закрыто" };
+  const query = useQuery({
+    queryKey: ["my-support"],
+    queryFn: () =>
+      api<
+        {
+          id: number;
+          date: string;
+          text: string;
+          reply: string;
+          state: keyof typeof statuses;
+        }[]
+      >("support"),
+    retry: false,
+    enabled: open,
+  });
+  return (
+    <details className="panel" onToggle={(e) => toggle(e.currentTarget.open)}>
+      <summary>Мои обращения</summary>
+      <p>
+        Для помощи с оплатой напишите боту <b>/paysupport</b> и опишите проблему
+        в том же сообщении. Ответ появится здесь. Не отправляйте коды и данные
+        карты.
+      </p>
+      {query.error ? (
+        <button className="secondary" onClick={() => query.refetch()}>
+          Загрузить ещё раз
+        </button>
+      ) : !query.data ? (
+        <div className="skeleton" />
+      ) : (
+        query.data.map((item) => (
+          <div key={item.id} className="oracle-answer">
+            <small>
+              №{item.id} · {dayLabel(item.date)} · {statuses[item.state]}
+            </small>
+            <p>{item.text}</p>
+            {item.reply && (
+              <>
+                <strong>Ответ поддержки</strong>
+                <p>{item.reply}</p>
+              </>
+            )}
+          </div>
+        ))
+      )}
+    </details>
+  );
+}
+
 export function Profile({
   m,
   run,
@@ -216,6 +267,18 @@ export function Profile({
   return (
     <>
       <Portrait m={m} />
+      <button
+        className="profile-id"
+        onClick={() =>
+          run(async () => {
+            await copy(String(m.uid));
+            notify("Telegram ID скопирован");
+          }, false)
+        }
+      >
+        Telegram ID: {m.uid}
+        <Copy />
+      </button>
       <button className="row" onClick={plans}>
         <Star />
         <span>
@@ -233,6 +296,7 @@ export function Profile({
           <ChevronRight />
         </button>
       )}
+      <SupportHistory />
       <form
         className="panel fields"
         onSubmit={(e) => {
@@ -496,116 +560,6 @@ export function Plans({
           ? "Без автопродления. При смене тарифа остаток срока не переносится. Помощь: /paysupport в чате с ботом."
           : "Покупки сейчас недоступны. Цены в рублях указаны для справки."}
       </p>
-    </>
-  );
-}
-
-export function Admin({
-  m,
-  run,
-  notify,
-}: {
-  m: Account;
-  run: Run;
-  notify: (s: string) => void;
-}) {
-  const stats = useQuery({
-    queryKey: ["admin"],
-    queryFn: () =>
-      api<{
-        users: number;
-        gpt: GptStats;
-        events: Record<string, number>;
-        requests: {
-          id: number;
-          uid: number;
-          kind: string;
-          date: string;
-          text: string;
-        }[];
-      }>("admin"),
-    retry: false,
-  });
-  return (
-    <>
-      {stats.data && (
-        <Meter
-          data={stats.data.gpt}
-          change={(paused) =>
-            run(async () => {
-              await api("admin/gpt", "PUT", { paused });
-              await stats.refetch();
-              notify(
-                paused
-                  ? "Новые запросы GPT остановлены"
-                  : "Пауза снята. Лимиты продолжают действовать.",
-              );
-            })
-          }
-        />
-      )}
-      {stats.data && (
-        <div className="panel">
-          <h2>Пользователи · {stats.data.users}</h2>
-          {Object.entries(stats.data.events).map(([event, n]) => (
-            <div className="fact" key={event}>
-              <span>{event}</span>
-              {n}
-            </div>
-          ))}
-        </div>
-      )}
-      {stats.error && <p role="alert">{stats.error.message}</p>}
-      {!!stats.data?.requests.length && (
-        <details className="panel">
-          <summary>Поддержка и сверка платежей</summary>
-          {stats.data.requests.map((req) => (
-            <div key={req.id}>
-              <small>
-                №{req.id} · {dayLabel(req.date)} · {req.kind} · Telegram ID{" "}
-                {req.uid}
-              </small>
-              <p>{req.text}</p>
-            </div>
-          ))}
-        </details>
-      )}
-      {(["questions", "plans"] as const).map((key) => (
-        <details key={key} className="panel">
-          <summary>
-            {key === "questions" ? "Каталог вопросов" : "Тарифы и лимиты"}
-          </summary>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const text = String(new FormData(e.currentTarget).get("json"));
-              run(async () => {
-                let data;
-                try {
-                  data = JSON.parse(text);
-                } catch {
-                  throw new Error("Проверьте JSON: кавычки, скобки и запятые.");
-                }
-                await api("admin/" + key, "PUT", data);
-                notify("Изменения сохранены");
-              });
-            }}
-          >
-            <p className="muted">
-              {key === "questions"
-                ? "При изменении текста вопроса его связь с авторской трактовкой может потеряться."
-                : "limit — обычные запросы, gpt_limit — GPT (0–100, на Free всегда 0), rub — ориентир в рублях. Для DAY лимиты на все 24 часа. Стоимость в Stars задаётся отдельно."}
-            </p>
-            <textarea
-              name="json"
-              aria-label={key}
-              rows={14}
-              defaultValue={JSON.stringify(m[key], null, 2)}
-            />
-            <button className="secondary full">Применить изменения</button>
-          </form>
-        </details>
-      ))}
     </>
   );
 }

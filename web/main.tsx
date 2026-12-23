@@ -28,7 +28,7 @@ import {
   inTelegram,
   requestKey,
 } from "./client";
-import { Admin, Journal, Plans, Profile } from "./account";
+import { Journal, Plans, Profile } from "./account";
 import { InterviewScreen } from "./setup";
 import { Library, Reflection } from "./diary";
 import { GptStart, Insights, gptTitle } from "./gpt";
@@ -56,6 +56,7 @@ if (inTelegram) {
   if (tg.isVersionAtLeast("6.9")) tg.setHeaderColor("#0d0a1b");
 }
 const client = new QueryClient();
+const Office = React.lazy(() => import("./office"));
 const tabs = [
   ["Сегодня", Moon],
   [questions, Layers3],
@@ -152,9 +153,11 @@ function Shell({
     if (page === "journal") return [home, journal];
     if (page === "plans") return [home, "Тарифы"];
     if (page === "gpt") return [home, gptTitle];
+    if (page === "admin" && m.admin) return [home, "Профиль", "Управление"];
     return [home];
   });
   const page = stack[stack.length - 1];
+  const office = page === "Управление";
   const [message, notify] = useState("");
   const [reason, explain] = useState("");
   const [filter, search] = useState("");
@@ -364,45 +367,47 @@ function Shell({
     }, false);
   }
   return (
-    <main>
-      <header>
-        <button
-          className="brand"
-          disabled={busy}
-          onClick={() => nav(home, true)}
-        >
-          <Logo />
-          {m.brand}
-        </button>
-        <nav aria-label="Разделы">
-          {tabs.map(([name, Icon], i) => (
-            <button
-              key={name}
-              aria-current={name === active ? "page" : undefined}
-              disabled={busy}
-              onClick={() => {
-                nav(name, true);
-              }}
-            >
-              <Icon />
-              {i === 1 ? "Расклады" : name}
-            </button>
-          ))}
-        </nav>
-        <button
-          className="balance"
-          aria-label={`Тарифы: ${m.plan}, запросов ${m.left}`}
-          disabled={busy}
-          onClick={() => plans()}
-        >
-          {m.plan}
-          <span />
-          <Sparkles />
-          {m.left}
-        </button>
-      </header>
-      <section key={page} className={page === home ? "" : "inner"}>
-        {page !== home && (
+    <main className={office ? "office-shell" : undefined}>
+      {!office && (
+        <header>
+          <button
+            className="brand"
+            disabled={busy}
+            onClick={() => nav(home, true)}
+          >
+            <Logo />
+            {m.brand}
+          </button>
+          <nav aria-label="Разделы">
+            {tabs.map(([name, Icon], i) => (
+              <button
+                key={name}
+                aria-current={name === active ? "page" : undefined}
+                disabled={busy}
+                onClick={() => {
+                  nav(name, true);
+                }}
+              >
+                <Icon />
+                {i === 1 ? "Расклады" : name}
+              </button>
+            ))}
+          </nav>
+          <button
+            className="balance"
+            aria-label={`Тарифы: ${m.plan}, запросов ${m.left}`}
+            disabled={busy}
+            onClick={() => plans()}
+          >
+            {m.plan}
+            <span />
+            <Sparkles />
+            {m.left}
+          </button>
+        </header>
+      )}
+      <section key={page} className={page === home || office ? "" : "inner"}>
+        {page !== home && !office && (
           <div className="page-title">
             <button disabled={busy} onClick={back} aria-label="Назад">
               <ChevronLeft />
@@ -574,8 +579,24 @@ function Shell({
           {page === "Тарифы" && (
             <Plans m={m} invoice={invoice} reason={reason} claim={claim} />
           )}
-          {page === "Управление" && m.admin && (
-            <Admin m={m} run={run} notify={notify} />
+          {office && (
+            <React.Suspense
+              fallback={
+                <div
+                  className="skeleton"
+                  role="status"
+                  aria-label="Загрузка кабинета"
+                />
+              }
+            >
+              {m.admin ? (
+                <Office m={m} run={run} notify={notify} close={back} />
+              ) : (
+                <button className="secondary full" onClick={back}>
+                  Доступ отозван · В профиль
+                </button>
+              )}
+            </React.Suspense>
           )}
         </fieldset>
       </section>
@@ -587,10 +608,12 @@ function Shell({
           </button>
         </div>
       )}
-      <footer>
-        {m.test && <span>Демо · без AI и оплаты</span>}Для развлечения и
-        самопознания
-      </footer>
+      {!office && (
+        <footer>
+          {m.test && <span>Демо · без AI и оплаты</span>}Для развлечения и
+          самопознания
+        </footer>
+      )}
     </main>
   );
 }

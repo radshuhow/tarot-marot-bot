@@ -1,23 +1,37 @@
 """Account, Stars receipt and quota periods shared by Telegram and the API."""
 
-from datetime import datetime, timezone
+import time
+from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from catalog import PLAN_DAYS
-from models import Event, User, insert
+from models import Event, Item, User, insert, settings
 
 
 async def account(db, uid):
     await db.execute(insert(User).values(id=uid).on_conflict_do_nothing())
     u = await db.get(User, uid, with_for_update=True)
+    normalize_plan(u)
+    return u
+
+
+def normalize_plan(u):
     if u.expires:
         if not u.expires.tzinfo:
-            u.expires = u.expires.replace(tzinfo=timezone.utc)
-        if u.expires <= datetime.now(timezone.utc):
+            u.expires = u.expires.replace(tzinfo=UTC)
+        if u.expires <= datetime.now(UTC):
             u.plan, u.expires = "FREE", None
-    return u
+
+
+def prices(plans):
+    # An operator may reprice an enabled product, never enable sales from the UI.
+    return {
+        plan: plans[plan].get("stars", value)
+        for plan, value in settings.stars.items()
+        if plan in plans
+    }
 
 
 def today_for(user):
@@ -31,12 +45,36 @@ def period(user, today):
     return today.strftime("%Y-%m" if user.plan == "FREE" else "%Y-%m-%d")
 
 
+async def balances(db, u, today):
+    cap = (await db.get(Item, "plans")).data[u.plan]["limit"]
+    spent = await db.scalar(
+        select(func.count())
+        .select_from(Event)
+        .filter_by(uid=u.id, kind="debit")
+        .where(
+            Event.data["period"].as_string() == period(u, today),
+            Event.data["fund"].as_string() == "plan",
+        )
+    )
+    holds = await db.scalars(select(Event).filter_by(uid=u.id, kind="pending"))
+    funds = {"plan": cap - spent, "bonus": u.bonus, "purchased": u.purchased}
+    for hold in holds:
+        if hold.data["until"] <= time.time():
+            continue
+        fund = hold.data["fund"]
+        if fund in funds and (
+            fund != "plan" or hold.data["period"] == period(u, today)
+        ):
+            funds[fund] -= 1
+    return {k: max(0, v) for k, v in funds.items()}
+
+
 async def paid_access(db, user):
     """A plan label, balance, invoice or pre-checkout alone is not a purchase."""
     if (
         user.plan not in PLAN_DAYS
         or not user.expires
-        or user.expires <= datetime.now(timezone.utc)
+        or user.expires <= datetime.now(UTC)
     ):
         return False
     receipt = await db.scalar(

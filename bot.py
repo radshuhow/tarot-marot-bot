@@ -1,11 +1,11 @@
 import asyncio
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.enums import ChatType
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
     BotCommand,
@@ -21,8 +21,9 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 import gpt
+from access import remember_username, role_for
 from api import Draw, draw, zone_locked
-from billing import account, today_for
+from billing import account, prices, today_for
 from catalog import PLAN_DAYS, QUESTION_ALIASES, ROOT
 from models import Event, Item, Session, settings
 from personal import FOCUS, StaleStep, advance, begin, portrait, prompt
@@ -126,6 +127,7 @@ async def welcome(m):
     async with Session.begin() as db:
         u = await account(db, m.from_user.id)
         begin(u, m.from_user)
+        remember_username(u, m.from_user)
         intro = u.profile.get("_setup", {}).get("stage") == "intro"
         if u.source is None:
             u.source = m.text.partition(" ")[2][:64]
@@ -201,12 +203,31 @@ async def answer_button(q):
         await q.message.answer(text, reply_markup=keyboard)
 
 
+@dp.message(Command("admin"), F.chat.type == ChatType.PRIVATE)
+async def workspace(m):
+    async with Session() as db:
+        role = await role_for(db, m.from_user.id)
+    if not role:
+        await m.answer(f"Нет доступа к кабинету. Ваш Telegram ID: {m.from_user.id}")
+        return
+    await m.answer(
+        "Кабинет команды Arcana",
+        reply_markup=InlineKeyboardMarkup(
+            inline_keyboard=[[web_button("Открыть управление", "admin")]]
+        ),
+    )
+
+
 @dp.message(Command("paysupport"), F.chat.type == ChatType.PRIVATE)
 async def support(m):
     text = m.text.partition(" ")[2].strip()
+    markup = InlineKeyboardMarkup(
+        inline_keyboard=[[web_button("Мои обращения", "profile")]]
+    )
     if not text:
         await m.answer(
-            "Пришлите /paysupport и описание проблемы одним сообщением. Не отправляйте пароли или банковские данные."
+            "Пришлите /paysupport и описание проблемы одним сообщением. Не отправляйте пароли или банковские данные. Ответы появятся в профиле в разделе «Мои обращения».",
+            reply_markup=markup,
         )
         return
     async with Session.begin() as db:
@@ -214,11 +235,13 @@ async def support(m):
         event = Event(uid=m.from_user.id, kind="support", data={"text": text})
         db.add(event)
         await db.flush()
-    await m.answer(f"Обращение №{event.id} сохранено. Сохраните квитанцию Telegram.")
+    await m.answer(
+        f"Обращение №{event.id} принято. Сохраните квитанцию Telegram. Ответ появится в профиле в разделе «Мои обращения».",
+        reply_markup=markup,
+    )
 
 
 async def make_invoice(uid, plan):
-    cost = settings.stars[plan]
     payload = f"invoice:{uuid4()}"
     async with Session.begin() as db:
         user = await account(db, uid)
@@ -226,7 +249,9 @@ async def make_invoice(uid, plan):
             raise HTTPException(
                 409, "Пропуск на 24 часа сейчас недоступен. Обновите тарифы."
             )
-        limits = (await db.get(Item, "plans")).data[plan]
+        plans = (await db.get(Item, "plans")).data
+        cost = prices(plans)[plan]
+        limits = plans[plan]
         duration = "24 часа с момента оплаты" if plan == "DAY" else "30 дней"
         terms = f"Обычные запросы: {limits['limit']}"
         if limits.get("gpt_limit") and (await gpt.status(db, user))["ready"]:
@@ -244,14 +269,25 @@ async def make_invoice(uid, plan):
                 },
             )
         )
-    async with Bot(settings.bot_token) as bot:
-        return await bot.create_invoice_link(
-            title="GPT на 24 часа" if plan == "DAY" else plan,
-            description=f"{duration}, без автопродления. {terms}.",
-            payload=payload,
-            currency="XTR",
-            prices=[LabeledPrice(label=plan, amount=cost)],
-        )
+    try:
+        async with Bot(settings.bot_token) as bot:
+            return await bot.create_invoice_link(
+                title="GPT на 24 часа" if plan == "DAY" else plan,
+                description=f"{duration}, без автопродления. {terms}.",
+                payload=payload,
+                currency="XTR",
+                prices=[LabeledPrice(label=plan, amount=cost)],
+            )
+    except (TelegramAPIError, TimeoutError):
+        async with Session.begin() as db:
+            failed = await db.scalar(
+                select(Event)
+                .filter_by(uid=uid, key=payload, kind="invoice")
+                .with_for_update()
+            )
+            if failed and not failed.data.get("checkout"):
+                failed.data = {**failed.data, "failure": "link"}
+        raise
 
 
 def validate(uid, p):
@@ -285,11 +321,12 @@ async def checkout(q):
     async with Session.begin() as db:
         user = await account(db, q.from_user.id)
         invoice = await invoice_for(db, q.from_user.id, q)
+        current = prices((await db.get(Item, "plans")).data)
         ok = bool(
             invoice
             and invoice.data["plan"] in PLAN_DAYS
             and invoice.data["until"] > time.time()
-            and settings.stars.get(invoice.data["plan"]) == q.total_amount
+            and current.get(invoice.data["plan"]) == q.total_amount
             and invoice.data.get("checkout", q.id) == q.id
             and (invoice.data["plan"] != "DAY" or await gpt.day_for_sale(db, user))
         )
@@ -311,7 +348,10 @@ async def checkout(q):
                 **invoice.data,
                 "checkout": q.id,
                 "checkout_until": time.time() + 90,
+                "failure": None,
             }
+        elif invoice and not invoice.data.get("checkout"):
+            invoice.data = {**invoice.data, "failure": "checkout"}
     await q.answer(ok=ok, error_message=None if ok else "Обновите счёт")
 
 
@@ -365,7 +405,7 @@ async def paid(m):
 
 
 async def activate(db, u, plan, key, p):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     before = {"plan": u.plan, "expires": u.expires.isoformat() if u.expires else None}
     start = max(now, u.expires or now) if plan == u.plan else now
     u.expires = start + timedelta(days=PLAN_DAYS[plan])
@@ -377,14 +417,14 @@ async def activate(db, u, plan, key, p):
             uid=u.id,
             key=key,
             kind="payment",
-            data=dict(
-                plan=plan,
-                stars=p.total_amount,
-                currency=p.currency,
-                before=before,
-                expires=u.expires.isoformat(),
-                invoice=p.invoice_payload,
-            ),
+            data={
+                "plan": plan,
+                "stars": p.total_amount,
+                "currency": p.currency,
+                "before": before,
+                "expires": u.expires.isoformat(),
+                "invoice": p.invoice_payload,
+            },
         )
     )
 
@@ -422,7 +462,7 @@ async def refunded(m):
                 if previous["expires"]
                 else None
             )
-            if expiry and expiry > datetime.now(timezone.utc):
+            if expiry and expiry > datetime.now(UTC):
                 u.plan, u.expires = previous["plan"], expiry
             else:
                 u.plan, u.expires = "FREE", None
@@ -431,7 +471,11 @@ async def refunded(m):
                 uid=uid,
                 key="refund:" + key,
                 kind="refund" if current else "refund_review",
-                data={"stars": payment.total_amount},
+                data={
+                    "stars": payment.total_amount,
+                    "currency": payment.currency,
+                    "plan": data.get("plan"),
+                },
             )
         )
 
@@ -533,12 +577,12 @@ async def confirm_gpt(q):
         for c in result["cards"]
     )
     text = f"✦ {result['spread']} · GPT\n{cards}\n\n{result['answer']}\n\nДля размышления, не предсказание."
-    options = dict(
-        reply_markup=InlineKeyboardMarkup(
+    options = {
+        "reply_markup": InlineKeyboardMarkup(
             inline_keyboard=[[web_button("Открыть историю", "journal")]]
         ),
-        link_preview_options=LinkPreviewOptions(is_disabled=True),
-    )
+        "link_preview_options": LinkPreviewOptions(is_disabled=True),
+    }
     try:
         await q.message.edit_text(text, **options)
     except TelegramBadRequest:

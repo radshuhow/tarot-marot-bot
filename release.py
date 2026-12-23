@@ -7,22 +7,86 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from catalog import ROOT
 
-FILES = """
-    .env.example .gitignore .github/workflows/check.yml
-    README.md GPT_SETUP.md PROJECT_STATUS.md ECONOMICS.md TASKS.md PRODUCT_RESEARCH.md
-    requirements.txt requirements.lock pytest.ini alembic.ini
-    setup.sh deploy.sh services.sh demo.cmd nginx.conf ecosystem.config.cjs
-    api.py art.py billing.py bot.py catalog.py conftest.py gateway.py gpt.py import_workbook.py
-    models.py personal.py readings.py release.py rewards.py run_no_db.py seed.py sky.py
-    smoke.py test_app.py test_gpt.py test_release.py tracking.py worker.py
-    questions.json meanings.json welcome.jpg
-    migrations/README migrations/env.py migrations/script.py.mako
-    web/package.json web/package-lock.json web/index.html web/vite.config.mjs
-    web/account.tsx web/practice.tsx web/main.tsx web/client.ts web/style.css
-    web/setup.tsx web/personal.css web/diary.tsx web/gpt.css web/gpt.tsx
-    web/public/night.svg web/public/back.svg web/dist/index.html
-    web/dist/night.svg web/dist/back.svg
-""".split()
+FILES = [
+    ".env.example",
+    ".gitignore",
+    ".github/workflows/check.yml",
+    "README.md",
+    "ADMIN.md",
+    "GPT_SETUP.md",
+    "PROJECT_STATUS.md",
+    "ECONOMICS.md",
+    "TASKS.md",
+    "PRODUCT_RESEARCH.md",
+    "requirements.txt",
+    "requirements.lock",
+    "pytest.ini",
+    "alembic.ini",
+    "setup.sh",
+    "deploy.sh",
+    "services.sh",
+    "demo.cmd",
+    "nginx.conf",
+    "ecosystem.config.cjs",
+    "access.py",
+    "admin.py",
+    "api.py",
+    "art.py",
+    "billing.py",
+    "bot.py",
+    "catalog.py",
+    "conftest.py",
+    "demo_data.py",
+    "gateway.py",
+    "gpt.py",
+    "import_workbook.py",
+    "models.py",
+    "personal.py",
+    "readings.py",
+    "release.py",
+    "reports.py",
+    "rewards.py",
+    "run_no_db.py",
+    "seed.py",
+    "sky.py",
+    "smoke.py",
+    "test_admin.py",
+    "test_app.py",
+    "test_gpt.py",
+    "test_release.py",
+    "tracking.py",
+    "worker.py",
+    "questions.json",
+    "meanings.json",
+    "welcome.jpg",
+    "migrations/README",
+    "migrations/env.py",
+    "migrations/script.py.mako",
+    "web/package.json",
+    "web/package-lock.json",
+    "web/index.html",
+    "web/vite.config.mjs",
+    "web/account.tsx",
+    "web/practice.tsx",
+    "web/main.tsx",
+    "web/client.ts",
+    "web/style.css",
+    "web/setup.tsx",
+    "web/personal.css",
+    "web/diary.tsx",
+    "web/gpt.css",
+    "web/gpt.tsx",
+    "web/office.tsx",
+    "web/office.css",
+    "web/staff.tsx",
+    "web/dashboard.tsx",
+    "web/customers.tsx",
+    "web/public/night.svg",
+    "web/public/back.svg",
+    "web/dist/index.html",
+    "web/dist/night.svg",
+    "web/dist/back.svg",
+]
 
 
 def production():

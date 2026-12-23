@@ -1,25 +1,25 @@
 import secrets
 import time
 from collections import Counter
-from datetime import date, datetime, timedelta, timezone
-from typing import Literal
+from datetime import UTC, date, datetime, timedelta
+from typing import Annotated, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from aiogram.exceptions import TelegramAPIError
-from aiogram.utils.web_app import safe_parse_webapp_init_data
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictBool, StrictInt
-from redis.asyncio import Redis
 from redis.exceptions import RedisError
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import aliased
 
 import gpt
-from billing import account, period, today_for
+from access import cache, identity, remember_username, role_for
+from admin import router as admin_router
+from billing import account, balances, period, prices, today_for
 from catalog import (
     BASE_PLANS,
     BASIC,
@@ -48,9 +48,8 @@ from rewards import reward
 from sky import calculate
 
 app = FastAPI(title=settings.brand, docs_url=None, redoc_url=None, openapi_url=None)
-cache = None if local else Redis.from_url(settings.redis_url, socket_timeout=3)
-local_limits = Counter()
-minute = 0
+app.include_router(admin_router)
+TelegramID = Annotated[int, Depends(identity)]
 
 
 @app.middleware("http")
@@ -70,44 +69,6 @@ async def unavailable(request, exc):
     )
 
 
-async def identity(request: Request, authorization: str = Header("")):
-    global minute
-    if settings.mode == "test":
-        if request.client is None or request.client.host not in (
-            "127.0.0.1",
-            "::1",
-            "testclient",
-        ):
-            raise HTTPException(403, "Тестовый режим доступен только локально")
-        uid = 1
-    else:
-        try:
-            data = safe_parse_webapp_init_data(settings.bot_token, authorization)
-            if (
-                not settings.bot_token
-                or not 0 <= time.time() - data.auth_date.timestamp() < 3600
-            ):
-                raise ValueError
-            uid = data.user.id
-            request.state.telegram_user = data.user
-        except Exception:
-            raise HTTPException(401, "Откройте приложение заново в Telegram")
-    window = int(time.time() / 60)
-    if local:
-        if window != minute:
-            minute = window
-            local_limits.clear()
-        local_limits[uid] += 1
-        count = local_limits[uid]
-    else:
-        key = f"rate:{uid}:{window}"
-        async with cache.pipeline() as pipe:
-            count, _ = await pipe.incr(key).expire(key, 65).execute()
-    if count > 90:
-        raise HTTPException(429, "Слишком много запросов")
-    return uid
-
-
 async def zone_locked(db, u):
     return bool(
         await db.scalar(
@@ -125,31 +86,6 @@ async def set_zone(db, u, zone):
     if "zone" not in u.profile:
         # Existing accounts with prior usage already operate on UTC.
         u.profile = {**u.profile, "zone": "UTC" if await zone_locked(db, u) else zone}
-
-
-async def balances(db, u, today):
-    cap = (await db.get(Item, "plans")).data[u.plan]["limit"]
-    spent = await db.scalar(
-        select(func.count())
-        .select_from(Event)
-        .filter_by(uid=u.id, kind="debit")
-        .where(
-            Event.data["period"].as_string() == period(u, today),
-            Event.data["fund"].as_string() == "plan",
-        )
-    )
-    # Holds expire even after a process crash; only completed readings create debits.
-    holds = await db.scalars(select(Event).filter_by(uid=u.id, kind="pending"))
-    funds = dict(plan=cap - spent, bonus=u.bonus, purchased=u.purchased)
-    for hold in holds:
-        if hold.data["until"] <= time.time():
-            continue
-        fund = hold.data["fund"]
-        if fund in funds and (
-            fund != "plan" or hold.data["period"] == period(u, today)
-        ):
-            funds[fund] -= 1
-    return {k: max(0, v) for k, v in funds.items()}
 
 
 def reading(e):
@@ -177,10 +113,12 @@ async def health():
 
 
 @app.get("/api/me")
-async def me(request: Request, uid=Depends(identity), x_timezone: str = Header("")):
+async def me(request: Request, uid: TelegramID, x_timezone: str = Header("")):
     async with Session.begin() as db:
         u = await account(db, uid)
-        begin(u, getattr(request.state, "telegram_user", None))
+        telegram_user = getattr(request.state, "telegram_user", None)
+        begin(u, telegram_user)
+        remember_username(u, telegram_user)
         if x_timezone and "zone" not in u.profile:
             try:
                 ZoneInfo(x_timezone)
@@ -206,9 +144,8 @@ async def me(request: Request, uid=Depends(identity), x_timezone: str = Header("
             .limit(3 if u.plan == "FREE" else 100)
         )
         access = await gpt.status(db, u)
-        stars = (
-            dict(settings.stars) if settings.mode == "production" and not local else {}
-        )
+        plans = (await db.get(Item, "plans")).data
+        stars = prices(plans) if settings.mode == "production" and not local else {}
         if "DAY" in stars and not await gpt.day_for_sale(db, u):
             del stars["DAY"]
         return dict(
@@ -218,14 +155,17 @@ async def me(request: Request, uid=Depends(identity), x_timezone: str = Header("
             else "",
             test=settings.mode == "test",
             demo_plans=local and settings.mode == "test",
-            admin=uid in settings.admin_ids,
+            uid=uid,
+            admin=bool(await role_for(db, uid)),
             profile=public_profile(u.profile),
             onboarding=prompt(u.profile),
             portrait=portrait(u.profile, today),
             focuses=FOCUS,
-            profile_options=dict(
-                gender=GENDERS, status=RELATIONSHIPS, language=LANGUAGES
-            ),
+            profile_options={
+                "gender": GENDERS,
+                "status": RELATIONSHIPS,
+                "language": LANGUAGES,
+            },
             plan=u.plan,
             expires=u.expires,
             today=str(today),
@@ -238,6 +178,10 @@ async def me(request: Request, uid=Depends(identity), x_timezone: str = Header("
             favorites=[int(key.split(":")[1]) for key in favorites],
             history=[dict(reading(e), date=e.created) for e in history],
             stars=stars,
+            plans={
+                k: {field: plan[field] for field in ("rub", "limit", "gpt_limit")}
+                for k, plan in plans.items()
+            },
             plan_days=PLAN_DAYS,
             gpt=access,
             ai=bool(
@@ -253,7 +197,7 @@ async def me(request: Request, uid=Depends(identity), x_timezone: str = Header("
             **{
                 i.name: i.data
                 for i in await db.scalars(
-                    select(Item).where(Item.name.in_(("spreads", "plans", "questions")))
+                    select(Item).where(Item.name.in_(("spreads", "questions")))
                 )
             },
         )
@@ -266,7 +210,7 @@ class Step(BaseModel):
 
 
 @app.post("/api/onboarding")
-async def onboarding(step: Step, uid=Depends(identity)):
+async def onboarding(step: Step, uid: TelegramID):
     async with Session.begin() as db:
         u = await account(db, uid)
         if step.action == "restart":
@@ -300,7 +244,7 @@ class Profile(BaseModel):
 
 
 @app.put("/api/me")
-async def profile(p: Profile, uid=Depends(identity)):
+async def profile(p: Profile, uid: TelegramID):
     try:
         ZoneInfo(p.zone)
     except (ValueError, ZoneInfoNotFoundError):
@@ -349,7 +293,7 @@ async def complete(db, user, event, result, fund, billing_period):
             Event(
                 uid=user.id,
                 kind="debit",
-                data=dict(period=billing_period, fund=fund, reading=event.key),
+                data={"period": billing_period, "fund": fund, "reading": event.key},
             )
         )
     await reward(db, user, "activation")
@@ -358,7 +302,7 @@ async def complete(db, user, event, result, fund, billing_period):
 
 
 @app.post("/api/read")
-async def draw(d: Draw, uid=Depends(identity)):
+async def draw(d: Draw, uid: TelegramID):
     async with Session.begin() as db:
         u = await account(db, uid)
         cat = {
@@ -425,7 +369,7 @@ async def draw(d: Draw, uid=Depends(identity)):
                     Event.uid == uid,
                     Event.kind == "reading",
                     Event.data["spread"].as_string() == d.spread,
-                    Event.created >= datetime.now(timezone.utc) - timedelta(days=30),
+                    Event.created >= datetime.now(UTC) - timedelta(days=30),
                 )
             )
             used = {e.data["cards"][0]["name"] for e in previous}
@@ -436,23 +380,23 @@ async def draw(d: Draw, uid=Depends(identity)):
                 )
                 deck[index], deck[other] = deck[other], deck[index]
         cards = [
-            dict(
-                id=CARD_IDS[deck[i][0]],
-                position=p,
-                name=deck[i][0],
-                theme=deck[i][1],
-                reversed=False,
-            )
+            {
+                "id": CARD_IDS[deck[i][0]],
+                "position": p,
+                "name": deck[i][0],
+                "theme": deck[i][1],
+                "reversed": False,
+            }
             for p, i in zip(positions, d.picks)
         ]
-        result = dict(
-            facts=calculate(u.profile, today, d.spread, d.partner),
-            question=question,
-            spread=d.spread,
-            cards=cards,
-            partner=str(d.partner or ""),
-            day=str(today),
-        )
+        result = {
+            "facts": calculate(u.profile, today, d.spread, d.partner),
+            "question": question,
+            "spread": d.spread,
+            "cards": cards,
+            "partner": str(d.partner or ""),
+            "day": str(today),
+        }
         if not with_gpt:
             event = Event(uid=uid, key=key)
             db.add(event)
@@ -473,7 +417,7 @@ class Insight(BaseModel):
 
 
 @app.get("/api/gpt")
-async def gpt_history(uid=Depends(identity), before: int | None = None):
+async def gpt_history(uid: TelegramID, before: int | None = None):
     # A paid answer stays readable after the pass expires, without another call.
     async with Session() as db:
         rows = await db.scalars(
@@ -492,7 +436,7 @@ async def gpt_history(uid=Depends(identity), before: int | None = None):
 
 
 @app.post("/api/gpt/{rid}")
-async def insight(rid: int, request: Insight, uid=Depends(identity)):
+async def insight(rid: int, request: Insight, uid: TelegramID):
     question = " ".join(request.followup.split())
     if (request.mode == "clarify") != bool(question):
         raise HTTPException(
@@ -526,14 +470,8 @@ async def insight(rid: int, request: Insight, uid=Depends(identity)):
     return reading(await gpt.run(ticket))
 
 
-async def admin(uid=Depends(identity)):
-    if uid not in settings.admin_ids:
-        raise HTTPException(403)
-    return uid
-
-
 @app.post("/api/save/{rid}")
-async def save(rid: int, uid=Depends(identity)):
+async def save(rid: int, uid: TelegramID):
     async with Session.begin() as db:
         await account(db, uid)
         e = await db.scalar(select(Event).filter_by(id=rid, uid=uid, kind="reading"))
@@ -550,7 +488,7 @@ async def save(rid: int, uid=Depends(identity)):
 
 
 @app.delete("/api/save/{rid}")
-async def unsave(rid: int, uid=Depends(identity)):
+async def unsave(rid: int, uid: TelegramID):
     async with Session.begin() as db:
         await account(db, uid)
         entry = await db.scalar(select(Event).filter_by(uid=uid, key=f"favorite:{rid}"))
@@ -560,7 +498,7 @@ async def unsave(rid: int, uid=Depends(identity)):
 
 
 @app.get("/api/saved")
-async def saved(uid=Depends(identity)):
+async def saved(uid: TelegramID):
     async with Session() as db:
         return [
             dict(reading(e), reading_id=int(e.key.split(":")[1]))
@@ -573,24 +511,45 @@ async def saved(uid=Depends(identity)):
 
 
 @app.get("/api/library")
-async def library(uid=Depends(identity)):
+async def library(uid: TelegramID):
     return [
-        dict(
-            id=CARD_IDS[name],
-            name=name,
-            theme=theme,
-            meaning=BOOK["daily"][name][0],
-            advice=BOOK["daily"][name][1],
-        )
+        {
+            "id": CARD_IDS[name],
+            "name": name,
+            "theme": theme,
+            "meaning": BOOK["daily"][name][0],
+            "advice": BOOK["daily"][name][1],
+        }
         for name, theme in deck.items()
     ]
 
 
+@app.get("/api/support")
+async def my_support(uid: TelegramID):
+    async with Session() as db:
+        rows = await db.scalars(
+            select(Event)
+            .filter_by(uid=uid, kind="support")
+            .order_by(Event.id.desc())
+            .limit(20)
+        )
+        return [
+            {
+                "id": e.id,
+                "date": e.created,
+                "text": e.data["text"],
+                "state": e.data.get("state", "open"),
+                "reply": e.data.get("reply", ""),
+            }
+            for e in rows
+        ]
+
+
 @app.get("/api/activity")
-async def activity(uid=Depends(identity)):
+async def activity(uid: TelegramID):
     async with Session() as db:
         user = await db.get(User, uid)
-        today = today_for(user) if user else datetime.now(timezone.utc).date()
+        today = today_for(user) if user else datetime.now(UTC).date()
         days = {str(today - timedelta(days=i)): 0 for i in reversed(range(7))}
         rows = await db.execute(
             select(Event.data["day"].as_string(), Event.data["cards"]).where(
@@ -603,15 +562,15 @@ async def activity(uid=Depends(identity)):
         for day, cards in rows:
             days[day] += 1
             counts.update(c["name"] for c in cards or [] if c["name"] in CARD_IDS)
-        return dict(
-            days=days,
-            unique=len(counts),
-            recurring=[
-                dict(name=name, id=CARD_IDS[name], count=n)
+        return {
+            "days": days,
+            "unique": len(counts),
+            "recurring": [
+                {"name": name, "id": CARD_IDS[name], "count": n}
                 for name, n in counts.most_common(3)
                 if n > 1
             ],
-        )
+        }
 
 
 class Note(BaseModel):
@@ -626,14 +585,14 @@ async def note_for(db, uid, rid):
 
 
 @app.get("/api/notes/{rid}")
-async def get_note(rid: int, uid=Depends(identity)):
+async def get_note(rid: int, uid: TelegramID):
     async with Session() as db:
         note = await note_for(db, uid, rid)
         return note.data if note else {"text": "", "version": 0}
 
 
 @app.put("/api/notes/{rid}")
-async def save_note(rid: int, p: Note, uid=Depends(identity)):
+async def save_note(rid: int, p: Note, uid: TelegramID):
     async with Session.begin() as db:
         await account(db, uid)
         note = await note_for(db, uid, rid)
@@ -651,7 +610,7 @@ async def save_note(rid: int, p: Note, uid=Depends(identity)):
 
 
 @app.get("/api/notes")
-async def notes(uid=Depends(identity), before: int | None = None):
+async def notes(uid: TelegramID, before: int | None = None):
     async with Session() as db:
         note = aliased(Event)
         rows = await db.execute(
@@ -671,7 +630,7 @@ async def notes(uid=Depends(identity), before: int | None = None):
 
 
 @app.post("/api/bonus")
-async def bonus(uid=Depends(identity)):
+async def bonus(uid: TelegramID):
     async with Session.begin() as db:
         u = await account(db, uid)
         await set_zone(db, u, "UTC")
@@ -679,111 +638,12 @@ async def bonus(uid=Depends(identity)):
         if await db.scalar(select(Event).filter_by(key=key)):
             raise HTTPException(409, "Сегодня бонус уже получен")
         u.bonus += 1
-        db.add(Event(uid=uid, kind="bonus", key=key, data=dict(amount=1)))
-    return True
-
-
-@app.post("/api/admin/track")
-async def track(data: dict[str, str], uid=Depends(admin)):
-    if not data.get("subid") or not settings.bot_name:
-        raise HTTPException(422)
-    token = secrets.token_urlsafe(18)
-    async with Session.begin() as db:
-        await account(db, uid)
-        db.add(Event(uid=uid, kind="tracking", key="track:" + token, data=data))
-    return f"https://t.me/{settings.bot_name}?start={token}"
-
-
-@app.get("/api/admin")
-async def stats(uid=Depends(admin)):
-    async with Session() as db:
-        requests = await db.scalars(
-            select(Event)
-            .where(Event.kind.in_(["support", "payment_review", "refund_review"]))
-            .order_by(Event.id.desc())
-            .limit(30)
-        )
-        return dict(
-            users=await db.scalar(select(func.count()).select_from(User)),
-            gpt=await gpt.report(db),
-            requests=[
-                dict(
-                    id=e.id,
-                    uid=e.uid,
-                    kind=e.kind,
-                    date=e.created,
-                    text=e.data.get("text") or f"{e.data.get('stars')} Stars",
-                )
-                for e in requests
-            ],
-            events=dict(
-                (
-                    await db.execute(
-                        select(Event.kind, func.count()).group_by(Event.kind)
-                    )
-                ).all()
-            ),
-        )
-
-
-class GptSwitch(BaseModel):
-    paused: StrictBool
-
-
-@app.put("/api/admin/gpt")
-async def pause_gpt(change: GptSwitch, uid=Depends(admin)):
-    async with Session.begin() as db:
-        await account(db, uid)
-        budget = await db.get(Item, "gpt_budget", with_for_update=True)
-        budget.data = {**budget.data, "paused": change.paused}
-        db.add(Event(uid=uid, kind="gpt_switch", data=change.model_dump()))
-    return True
-
-
-@app.put("/api/admin/{name}")
-async def edit(name: str, data: dict, uid=Depends(admin)):
-    async with Session.begin() as db:
-        await account(db, uid)
-        if name == "questions":
-            if not data or not all(
-                k.strip()
-                and len(k) <= 100
-                and isinstance(v, list)
-                and v
-                and all(
-                    isinstance(s, str) and s.strip() == s and 0 < len(s) <= 500
-                    for s in v
-                )
-                and len(v) == len(set(v))
-                for k, v in data.items()
-            ):
-                raise HTTPException(
-                    422, "Проверьте категории, пустые вопросы и повторы"
-                )
-        elif name == "plans":
-            if set(data) != set((await db.get(Item, name)).data) or not all(
-                isinstance(v, dict)
-                and all(
-                    type(v.get(k)) is int and 0 <= v[k] <= 1000000
-                    for k in ["limit", "rub"]
-                )
-                and type(v.get("gpt_limit")) is int
-                and 0 <= v["gpt_limit"] <= (0 if plan == "FREE" else 100)
-                for plan, v in data.items()
-            ):
-                raise HTTPException(
-                    422,
-                    "Цены и лимиты должны быть целыми. Лимит GPT: 0–100, для FREE — 0.",
-                )
-        else:
-            raise HTTPException(404)
-        (await db.get(Item, name)).data = data
-        db.add(Event(uid=uid, kind="edit", data={"name": name}))
+        db.add(Event(uid=uid, kind="bonus", key=key, data={"amount": 1}))
     return True
 
 
 @app.post("/api/demo/plan/{plan}")
-async def demo_plan(plan: str, uid=Depends(identity)):
+async def demo_plan(plan: str, uid: TelegramID):
     if not local or settings.mode != "test" or uid != 1:
         raise HTTPException(404)
     async with Session.begin() as db:
@@ -795,7 +655,7 @@ async def demo_plan(plan: str, uid=Depends(identity)):
 
 
 @app.post("/api/invoice/{plan}")
-async def invoice(plan: str, uid=Depends(identity)):
+async def invoice(plan: str, uid: TelegramID):
     from bot import make_invoice
 
     if (

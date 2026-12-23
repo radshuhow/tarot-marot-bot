@@ -19,7 +19,7 @@ OUT = ROOT / "screenshots/release"
 
 
 @contextmanager
-def standalone(database):
+def standalone(database, *, sample=False):
     env = dict(
         os.environ,
         MODE="test",
@@ -33,6 +33,8 @@ def standalone(database):
         DATABASE_URL=f"sqlite+aiosqlite:///{database.as_posix()}",
     )
     subprocess.run([sys.executable, "seed.py"], cwd=ROOT, env=env, check=True)
+    if sample:
+        subprocess.run([sys.executable, "demo_data.py"], cwd=ROOT, env=env, check=True)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -127,7 +129,7 @@ def exercise(browser, url):
     click("Сохранить профиль")
     page.get_by_text("Здравствуйте, Алиса!").wait_for()
     expect(page.locator(".suggest strong")).to_have_text(
-        re.compile("встречу|привлечь|будущая любовь", re.I)
+        re.compile("встречу|привлечь|будущая любовь", re.IGNORECASE)
     )
     page.get_by_text("Выбрать карту", exact=True).wait_for()
     shot("home")
@@ -221,11 +223,8 @@ def exercise(browser, url):
     click("Сохранить профиль")
     page.get_by_text("Профиль сохранён", exact=True).wait_for()
     click("Управление")
-    page.get_by_text("Пользователи", exact=False).wait_for()
-    shot("admin")
-    click("Остановить новые запросы GPT")
-    click("Снять паузу GPT")
-    page.get_by_text("Остановить новые запросы GPT").wait_for()
+    page.locator(".desk-population").wait_for()
+    click("В профиль")
 
     page.locator("header .balance").click()
     click("Попробовать VIP в демо")
@@ -342,6 +341,99 @@ def exercise_paid_ui(page, url, click, shot):
     assert len(calls) == 2
 
 
+def exercise_office(browser, url):
+    page = browser.new_page(viewport={"width": 1366, "height": 880})
+    page.set_default_timeout(7000)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on(
+        "response",
+        lambda r: errors.append((r.status, r.url)) if r.status >= 400 else None,
+    )
+
+    def click(name):
+        page.get_by_role("button", name=name, exact=True).click()
+
+    def shot(name):
+        page.evaluate("document.fonts.ready")
+        page.wait_for_timeout(350)
+        assert page.evaluate("document.body.scrollWidth<=innerWidth"), name
+        assert not errors, errors
+        page.screenshot(path=OUT / f"{name}.png", animations="disabled")
+
+    page.goto(url + "/?page=admin")
+    page.locator(".desk-population").wait_for()
+    click("30 дней")
+    expect(page.get_by_role("slider")).to_have_attribute("max", "29")
+    shot("admin")
+    click("Платежи")
+    expect(page.locator(".ledger-item")).to_have_count(20)
+    shot("admin-billing")
+    click("Следующая страница")
+    expect(page.locator(".desk-pager")).to_contain_text("2 из")
+    with page.expect_download() as dl:
+        click("Скачать CSV")
+    assert len(dl.value.path().read_text(encoding="utf-8-sig").splitlines()) > 21
+    click("Пользователи")
+    page.get_by_role("searchbox").fill("@demo_700102")
+    click("Найти")
+    expect(page.locator("button.people")).to_have_count(1)
+    page.locator("button.people").click()
+    page.get_by_text("Платежи за всё время").wait_for()
+    shot("admin-customer")
+    page.get_by_label("Причина").fill("Тестовая компенсация")
+    click("Проверить")
+    click("Начислить")
+    page.locator(".desk-entry").filter(has_text="Тестовая компенсация").wait_for()
+    click("Назначить сотрудником")
+    page.get_by_label("Новая роль").select_option("support")
+    shot("admin-team")
+    click("Предоставить доступ")
+    click("Подтвердить")
+    expect(page.locator(".staff-row")).to_have_count(2)
+    page.locator(".staff-row").filter(has_text="700102").click()
+    page.get_by_label("Новая роль").select_option("revoked")
+    click("Отозвать доступ")
+    click("Подтвердить")
+    expect(page.locator(".staff-row")).to_have_count(1)
+    click("Журнал действий")
+    expect(page.locator(".desk-entry")).to_have_count(4)
+    click("Бюджет GPT")
+    click("Остановить новые запросы GPT")
+    click("Снять паузу GPT")
+    page.get_by_role("button", name="Остановить новые запросы GPT").wait_for()
+    click("Обзор")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.locator(".desk-population").wait_for()
+    shot("admin-mobile")
+    page.set_viewport_size({"width": 320, "height": 740})
+    menu = page.get_by_label("Раздел кабинета")
+    menu.select_option("billing")
+    page.locator(".ledger-item summary").first.click()
+    shot("admin-billing-320")
+    page.get_by_label("Ход сверки").select_option("working")
+    page.get_by_label("Итог сверки").fill("Проверяем чек")
+    click("Сохранить отметку")
+    page.get_by_text("Отметка сохранена.", exact=False).wait_for()
+    menu.select_option("support")
+    page.locator("details summary").first.click()
+    page.get_by_label("Ответ клиенту").fill("Запрос принят")
+    page.get_by_label("Статус").select_option("working")
+    click("Сохранить обращение")
+    page.get_by_text("Нет обращений с этим статусом", exact=False).wait_for()
+    menu.select_option("plans")
+    page.locator('[name="VIP-limit"]').fill("12")
+    click("Проверить изменения")
+    click("Применить")
+    page.get_by_text("Условия обновлены", exact=True).wait_for()
+    menu.select_option("content")
+    page.get_by_label("По одному вопросу").fill("Что я могу изменить?")
+    click("Сохранить вопросы")
+    click("Отмена")
+    assert not errors, errors
+    page.close()
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory() as temp, sync_playwright() as pw:
@@ -364,6 +456,10 @@ def main():
             browser = pw.chromium.launch(**options)
             try:
                 exercise(browser, url)
+                with standalone(
+                    Path(temp) / "office.sqlite", sample=True
+                ) as office_url:
+                    exercise_office(browser, office_url)
             finally:
                 browser.close()
     print(f"Browser checks passed. Screenshots: {OUT}")

@@ -59,6 +59,7 @@ export interface Account {
   brand: string;
   test: boolean;
   demo_plans: boolean;
+  uid: number;
   admin: boolean;
   ai: boolean;
   gpt: {
@@ -126,6 +127,8 @@ export async function api<T>(
       },
       body: JSON.stringify(body),
     });
+    if (res.ok && res.headers.get("content-type")?.startsWith("text/csv"))
+      return (await res.blob()) as T;
     const data = await res.json().catch(() => null);
     if (!res.ok || data === null) {
       throw new Error(
