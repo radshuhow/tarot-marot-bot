@@ -455,6 +455,7 @@ function Shell({
                 toggle("Медиум");
                 nav(journal);
               }}
+              pay={invoice}
             />
           )}
           {page === questions && (

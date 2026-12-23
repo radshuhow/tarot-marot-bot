@@ -130,6 +130,7 @@ export function GptStart({
   plans,
   support,
   history,
+  pay,
 }: {
   m: Account;
   value: string;
@@ -138,6 +139,7 @@ export function GptStart({
   plans: () => void;
   support: () => void;
   history: () => void;
+  pay: (plan: string) => void;
 }) {
   const question = value.trim();
   const first = starters[m.profile.focus || ""] || starters.self;
@@ -202,7 +204,7 @@ export function GptStart({
               <button
                 type="button"
                 className="secondary full"
-                onClick={() => choose(question)}
+                onClick={() => pay("GPT_CREDIT")}
               >
                 Оплатить {m.gpt_credit_price} ★ (~49 ₽) и получить ответ
               </button>
