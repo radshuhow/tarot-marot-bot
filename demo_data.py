@@ -6,6 +6,7 @@ from random import Random
 
 from sqlalchemy import select
 
+from catalog import catalog
 from models import Event, Session, User, engine, local, settings
 
 
@@ -34,12 +35,7 @@ async def examples(*, owner=False):
         "Саша",
     ]
     tariffs = {"BASIC": 100, "PREMIUM": 225, "VIP": 500, "UNLIMITED": 2500}
-    spreads = [
-        "Карта дня",
-        "Гороскоп",
-        "Нумерология",
-        "Три карты",
-    ]
+    spreads = list(catalog["spreads"])
     now = datetime.now(UTC)
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
     events = []

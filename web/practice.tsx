@@ -4,8 +4,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Layers3,
-  LockKeyhole,
-  Orbit,
   Search,
   Shuffle,
   Sparkles,
@@ -21,15 +19,7 @@ export const questions = "Задать вопрос";
 const practices = [
   [questions, "Выберите тему и вытяните три карты", Layers3],
   [horoscope, "Тема дня и короткий совет", Sun],
-  ["Нумерология", "Как применить число дня на практике", Orbit],
 ] as const;
-
-export function locked(m: Account, spread: string) {
-  return (
-    ["FREE", "DAY", "BASIC"].includes(m.plan) &&
-    !m.basic_spreads.includes(spread)
-  );
-}
 
 function suggestion(m: Account) {
   const focus = m.profile.focus;
@@ -135,35 +125,26 @@ export function Home({
           <h2>Что вас интересует?</h2>
           <div className="practice-list">
             <GptLink m={m} open={() => start(gptTitle)} />
-            {practices.map(([title, subtitle, Icon], i) => {
-              const premium = i !== 0 && locked(m, title);
-              return (
-                <button
-                  className={`practice p${i}`}
-                  key={title}
-                  onClick={() => start(title)}
-                >
-                  <span className="emblem">
-                    <Icon />
-                  </span>
-                  <span>
-                    <strong>
-                      {title === questions ? "Расклад по теме" : title}
-                    </strong>
-                    <small>
-                      {m.daily[title] ? "Перечитать бесплатно" : subtitle}
-                    </small>
-                  </span>
-                  {premium ? (
-                    <span className="tag">
-                      <LockKeyhole size={12} /> Premium
-                    </span>
-                  ) : (
-                    <ChevronRight />
-                  )}
-                </button>
-              );
-            })}
+            {practices.map(([title, subtitle, Icon], i) => (
+              <button
+                className={`practice p${i}`}
+                key={title}
+                onClick={() => start(title)}
+              >
+                <span className="emblem">
+                  <Icon />
+                </span>
+                <span>
+                  <strong>
+                    {title === questions ? "Расклад по теме" : title}
+                  </strong>
+                  <small>
+                    {m.daily[title] ? "Перечитать бесплатно" : subtitle}
+                  </small>
+                </span>
+                <ChevronRight />
+              </button>
+            ))}
             <button className="practice" onClick={plans}>
               <span className="emblem">
                 <Sparkles />
@@ -365,31 +346,14 @@ export function Deck({
         </>
       ) : (
         <div className="panel">
-          {spread === horoscope ? (
-            <>
-              <Sun className="astro" />
-              <h2>{dayLabel(m.today, true)}</h2>
-              <p>
-                На что обратить внимание сегодня? Посмотрите свой гороскоп и
-                совет на день.
-                {!m.profile.birth &&
-                  " Для совета по вашему знаку добавьте дату рождения в профиль."}
-              </p>
-            </>
-          ) : (
-            <>
-              <Orbit className="astro" />
-              <h2>Что означает ваше число дня?</h2>
-              <p>
-                Рассчитаем его по дате рождения и подскажем, на чём
-                сосредоточиться сегодня.
-              </p>
-              <p>
-                Ваша дата рождения:{" "}
-                {m.profile.birth ? dayLabel(m.profile.birth) : "…"}
-              </p>
-            </>
-          )}
+          <Sun className="astro" />
+          <h2>{dayLabel(m.today, true)}</h2>
+          <p>
+            На что обратить внимание сегодня? Посмотрите свой гороскоп и совет
+            на день.
+            {!m.profile.birth &&
+              " Для совета по вашему знаку добавьте дату рождения в профиль."}
+          </p>
         </div>
       )}
       {ai && picks.length === n && (

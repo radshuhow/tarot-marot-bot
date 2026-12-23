@@ -165,7 +165,7 @@ async def test_temporary_free_readings_preserve_quota_and_paid_boundaries(
         assert (await c.post("/api/read", json=spread())).status_code == 403
         assert (
             await c.post("/api/read", json=spread(spread="Нумерология", picks=[]))
-        ).status_code == 403
+        ).status_code == 422
         assert (
             await c.post(
                 f"/api/gpt/{local['reading_id']}",
@@ -288,20 +288,27 @@ async def test_unlimited_local_and_separate_paid_limit_and_refund(app, monkeypat
     assert provider.await_count == 10
 
 
-async def test_preview_paid_calculations_and_return_visits_never_generate(app):
+async def test_retired_numerology_remains_readable_but_not_purchasable(app):
     c, uid, provider = app
-    await c.put("/api/me", json={"name": "Алиса", "birth": "1995-02-15"})
-    sample = (await c.get("/api/example/Нумерология")).json()
-    assert sample["facts"]["Знак"] == "Близнецы" and "reading_id" not in sample
-    assert (await c.get("/api/example/Совместимость")).status_code == 422
-    assert (await c.get("/api/example/Три карты")).status_code == 422
+    await c.put("/api/me", json={"name": "Алиса", "birth": "1994-06-09"})
+    assert (await c.get("/api/example/Нумерология")).status_code == 404
     req = spread(spread="Нумерология", picks=[])
-    assert (await c.post("/api/read", json=req)).status_code == 403
     me = (await c.get("/api/me")).json()
+    assert "Нумерология" not in me["spreads"]
     assert me["history"] == [] and me["left"] == 3
     purchase = await checkout(uid)
     await bot.paid(purchase)
-    await c.put("/api/me", json={"birth": "1994-06-09"})
+    assert (await c.post("/api/read", json=req)).status_code == 422
+    legacy = {
+        "spread": "Нумерология",
+        "facts": {"Знак": "Близнецы", "Жизненный путь": 2, "Число дня": 7},
+        "question": "",
+        "cards": [],
+        "day": "2026-12-20",
+    }
+    api.offline(legacy)
+    async with Session.begin() as db:
+        db.add(Event(uid=uid, kind="reading", key=f"{uid}:{req['key']}", data=legacy))
     pair = (await c.post("/api/read", json=req)).json()
     assert pair["source"] == "local" and pair["facts"]["Знак"] == "Близнецы"
     assert (await c.post("/api/read", json=req)).json() == pair
@@ -310,8 +317,10 @@ async def test_preview_paid_calculations_and_return_visits_never_generate(app):
     async with Session() as db:
         assert "partner" not in (await db.get(Event, rid)).data
     await c.post(f"/api/save/{rid}")
-    for practice in ("Нумерология", "Гороскоп"):
-        r = (await c.post("/api/read", json=spread(spread=practice, picks=[]))).json()
+    horoscope = (
+        await c.post("/api/read", json=spread(spread="Гороскоп", picks=[]))
+    ).json()
+    for r in (pair, horoscope):
         assert r["guide"]["basis"] and r["guide"]["journal"]
         assert r["source"] == "local" and "GPT" not in r["answer"]
     me = (await c.get("/api/me")).json()
@@ -348,6 +357,7 @@ async def test_chat_and_invoice_terms_match_and_stale_quotes_cannot_charge(
     assert "DAY ·" not in text and "PREMIUM · 225 ★" in text
     assert "VIP · 500 ★" in text and "BASIC · 100 ★" in text
     assert "UNLIMITED · 2500 ★" in text and "GPT" not in text
+    assert "нумеролог" not in text.lower()
     url = "/api/invoice/PREMIUM"
     quote = {"current_plan": "FREE", "stars": 225, "limit": 3, "gpt_limit": 0}
     for key, wrong in (

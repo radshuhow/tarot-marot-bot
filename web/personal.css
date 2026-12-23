@@ -174,21 +174,6 @@
 .profile-id svg {
   width: 15px;
 }
-.portrait div:last-child {
-  text-align: center;
-}
-.portrait b {
-  font: 600 38px var(--serif);
-  display: grid;
-  place-items: center;
-  width: 60px;
-  height: 60px;
-  border-radius: 50%;
-  border: 1px solid var(--foil);
-  box-shadow: 0 0 0 5px #efc4891c;
-  color: var(--gold);
-  margin: auto auto 8px;
-}
 .hello,
 .suggest,
 .week-days {

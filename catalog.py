@@ -27,7 +27,6 @@ for suit, area in zip(
         deck[f"{rank} {suit}"] = f"{area} · {theme}"
 
 PLAN_DAYS = {"BASIC": 30, "PREMIUM": 30, "VIP": 30, "UNLIMITED": 30}
-BASE_PLANS = {"FREE", "DAY", "BASIC"}
 
 catalog = dict(
     deck=deck,
@@ -44,11 +43,9 @@ catalog = dict(
         "Три карты": ["Прошлое", "Настоящее", "Будущее"],
         "Карта дня": ["Тема дня"],
         "Гороскоп": [],
-        "Нумерология": [],
     },
 )
 
 
 DAILY = {"Карта дня", "Гороскоп"}
-BASIC = DAILY | {"Три карты"}
 CARD_IDS = {name: i for i, name in enumerate(deck)}

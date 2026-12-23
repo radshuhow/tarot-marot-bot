@@ -1,8 +1,6 @@
 import React, { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, ChevronDown, Layers3, MessageCircle } from "lucide-react";
-import { Account, GuideExample, api } from "./client";
-import { GuidedReading } from "./guide";
+import { Account } from "./client";
 
 export interface PlanGoal {
   spread?: string;
@@ -15,36 +13,10 @@ const order = ["FREE", "BASIC", "PREMIUM", "VIP", "UNLIMITED"];
 const benefits: Record<string, string> = {
   FREE: "Познакомиться с картами",
   BASIC: "Расклад на каждый день",
-  PREMIUM: "Несколько вопросов и нумерология",
-  VIP: "Больше раскладов и нумерология",
+  PREMIUM: "Несколько вопросов в день",
+  VIP: "Больше раскладов каждый день",
   UNLIMITED: "Задать Медиуму свой вопрос",
 };
-
-function NumerologyExample() {
-  const [open, setOpen] = useState(false);
-  const example = useQuery({
-    queryKey: ["example", "Нумерология"],
-    queryFn: () => api<GuideExample>("example/Нумерология"),
-    enabled: open,
-    staleTime: Infinity,
-    retry: false,
-  });
-  return (
-    <details
-      className="plan-terms"
-      onToggle={(e) => setOpen(e.currentTarget.open)}
-    >
-      <summary>Пример без списания</summary>
-      {example.data ? (
-        <GuidedReading r={example.data} preview />
-      ) : example.error ? (
-        <button onClick={() => example.refetch()}>Попробовать снова</button>
-      ) : (
-        <div className="skeleton" />
-      )}
-    </details>
-  );
-}
 
 function count(n: number) {
   const last = n % 10;
@@ -72,21 +44,15 @@ export function Plans({
   resume: () => void;
   support: () => void;
 }) {
-  const numbers = goal.spread === "Нумерология";
   const freeTest = m.plan === "FREE" && m.plans.FREE.unlimited_readings;
   const canContinue =
     goal.spread &&
-    (goal.gpt
-      ? m.ai
-      : (m.plans[m.plan]?.unlimited_readings || m.left > 0) &&
-        (!numbers || ["PREMIUM", "VIP", "UNLIMITED"].includes(m.plan)));
+    (goal.gpt ? m.ai : m.plans[m.plan]?.unlimited_readings || m.left > 0);
   const suggested = goal.gpt
     ? "UNLIMITED"
-    : numbers && !goal.more
-      ? "PREMIUM"
-      : goal.more
-        ? order[order.indexOf(m.plan) + 1]
-        : undefined;
+    : goal.more
+      ? order[order.indexOf(m.plan) + 1]
+      : undefined;
   const [chosen, choose] = useState(suggested || "");
   return (
     <div className="plans">
@@ -99,7 +65,7 @@ export function Plans({
             ? "На время тестирования расклады по темам бесплатны и не ограничены по количеству."
             : m.unlimited
               ? "Обычные расклады без ограничений."
-              : `Осталось: ${count(m.left)}. Один запрос — расклад из трёх карт${["PREMIUM", "VIP"].includes(m.plan) ? " или нумерология" : ""}.`}
+              : `Осталось: ${count(m.left)}. Один запрос — расклад из трёх карт.`}
         </p>
         {m.gpt.paid && (
           <p>
@@ -126,12 +92,6 @@ export function Plans({
               : "Дневной лимит обновляется в полночь"}{" "}
             по вашему часовому поясу.
           </small>
-        )}
-        {numbers && (
-          <>
-            <p>Нумерология доступна с Premium.</p>
-            <NumerologyExample />
-          </>
         )}
         {canContinue && (
           <button className="primary full" onClick={resume}>
@@ -180,7 +140,7 @@ export function Plans({
                   "Безлимитные расклады на время тестирования"
                 ) : unlimited ? (
                   <>
-                    Безлимитные расклады и нумерология.
+                    Расклады без ограничений.
                     <br />
                     <b>Медиум: до {plan.gpt_limit} ответов в день</b>
                   </>
@@ -199,7 +159,7 @@ export function Plans({
                   ? "Опишите ситуацию своими словами. Медиум разберёт три карты и ответит на уточнения. Каждый ответ учитывается отдельно. История остаётся доступной после окончания подписки."
                   : free || code === "BASIC"
                     ? "Выберите вопрос по теме, например о работе или отношениях. Вытяните три карты и сразу прочитайте их значения."
-                    : "Помимо раскладов по темам доступна нумерология по дате рождения. Личный вопрос Медиуму входит только в Unlimited."}
+                    : "Можно выбрать несколько вопросов по одной теме или сделать расклады на разные темы. Личный вопрос Медиуму входит только в Unlimited."}
               </p>
               {unlimited && (
                 <p>

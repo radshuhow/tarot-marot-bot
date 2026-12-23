@@ -41,7 +41,6 @@ import {
   Questions,
   dailyCard,
   horoscope,
-  locked,
   questions,
 } from "./practice";
 import "@fontsource-variable/manrope";
@@ -172,7 +171,6 @@ function Shell({
   const [journalTab, toggle] = useState("Недавние");
   const [busy, wait] = useState(false);
   const running = useRef(false);
-  const [needBirth, birthPrompt] = useState(false);
   const saved = result && m.favorites.includes(result.reading_id);
   const unlimitedReadings = m.plans[m.plan]?.unlimited_readings;
   const showNote =
@@ -220,14 +218,12 @@ function Shell({
 
   function nav(to: string, root = false) {
     notify("");
-    if (root) birthPrompt(false);
     route((prev) =>
       root ? (to === home ? [home] : [home, to]) : [...prev, to],
     );
   }
   function back() {
     notify("");
-    if (page === "Профиль") birthPrompt(false);
     route((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev));
   }
   async function run(fn: () => Promise<void>, sync = true) {
@@ -279,10 +275,6 @@ function Shell({
       open(m.daily[spread]);
       return;
     }
-    if (locked(m, spread)) {
-      plans({ spread, question: q, gpt });
-      return;
-    }
     if (gpt && !m.ai) {
       plans({ spread, question: q, gpt });
       return;
@@ -305,11 +297,6 @@ function Shell({
       consent: false,
       key: requestKey(),
     });
-    if (spread === "Нумерология" && !m.profile.birth) {
-      birthPrompt(true);
-      nav("Профиль");
-      return;
-    }
     nav("Выбор карт");
   }
   function resume() {
@@ -561,29 +548,14 @@ function Shell({
             <Journal m={m} tab={journalTab} toggle={toggle} show={open} />
           )}
           {page === "Профиль" && (
-            <>
-              {needBirth && (
-                <p className="quote">
-                  Чтобы продолжить, укажите дату рождения.
-                </p>
-              )}
-              <Profile
-                m={m}
-                needBirth={needBirth}
-                run={run}
-                notify={notify}
-                plans={() => plans()}
-                admin={() => nav("Управление")}
-                support={support}
-                onSave={() => {
-                  if (needBirth) {
-                    birthPrompt(false);
-                    route((prev) => [...prev.slice(0, -1), "Выбор карт"]);
-                  }
-                  notify("Профиль сохранён");
-                }}
-              />
-            </>
+            <Profile
+              m={m}
+              run={run}
+              notify={notify}
+              plans={() => plans()}
+              admin={() => nav("Управление")}
+              support={support}
+            />
           )}
           {page === "Поддержка" && <Support run={run} notify={notify} />}
           {page === "Тарифы" && (

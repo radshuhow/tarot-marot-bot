@@ -201,10 +201,6 @@ export function Portrait({ m }: { m: Account }) {
           {p.element} · {p.age} {years}
         </span>
       </div>
-      <div>
-        <b>{p.path}</b>
-        <small>Число пути</small>
-      </div>
     </div>
   );
 }

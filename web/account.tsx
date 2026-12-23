@@ -322,8 +322,6 @@ export function Profile({
   admin,
   support,
   plans,
-  onSave,
-  needBirth,
 }: {
   m: Account;
   run: Run;
@@ -331,8 +329,6 @@ export function Profile({
   admin: () => void;
   support: () => void;
   plans: () => void;
-  onSave: () => void;
-  needBirth: boolean;
 }) {
   const p = m.profile;
   return (
@@ -393,7 +389,7 @@ export function Profile({
               notifications: !!form.notifications,
               reminder_hour: Number(form.reminder_hour),
             });
-            onSave();
+            notify("Профиль сохранён");
           });
         }}
       >
@@ -410,7 +406,6 @@ export function Profile({
         <label>
           Дата рождения
           <input
-            required={needBirth}
             type="date"
             name="birth"
             defaultValue={p.birth || ""}
@@ -418,7 +413,9 @@ export function Profile({
             max={m.today}
           />
         </label>
-        <small>Используется для гороскопа и нумерологии.</small>
+        <small>
+          По дате рождения определим ваш знак зодиака для гороскопа.
+        </small>
         {(["gender", "status"] as const).map((key) => (
           <label key={key}>
             {key === "gender" ? "Пол" : "Статус отношений"}
@@ -487,21 +484,19 @@ export function Profile({
         </label>
         <button className="primary full">Сохранить профиль</button>
       </form>
-      {!needBirth && (
-        <button
-          className="secondary full"
-          onClick={() =>
-            run(async () => {
-              await api("onboarding", "POST", {
-                token: "new",
-                action: "restart",
-              });
-            })
-          }
-        >
-          Пройти анкету заново
-        </button>
-      )}
+      <button
+        className="secondary full"
+        onClick={() =>
+          run(async () => {
+            await api("onboarding", "POST", {
+              token: "new",
+              action: "restart",
+            });
+          })
+        }
+      >
+        Пройти анкету заново
+      </button>
       {m.invite && (
         <div className="panel">
           <h2>Пригласить друга</h2>

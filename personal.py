@@ -4,7 +4,7 @@ import secrets
 from datetime import date, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sky import digit, sign
+from sky import sign
 
 LANGUAGES = {
     "ru": "Русский",
@@ -57,7 +57,7 @@ STEPS = {
     ),
     "birth": (
         "Когда вы родились?",
-        "Дата нужна для возраста, знака зодиака и числа жизненного пути. Например, 24.07.1996.",
+        "По дате рождения определим ваш возраст и знак зодиака. Например, 24.07.1996.",
     ),
     "status": (
         "Вы сейчас в отношениях?",
@@ -93,7 +93,6 @@ def portrait(profile, today):
         - ((today.month, today.day) < (birth.month, birth.day)),
         "sign": zodiac,
         "element": ("Огонь", "Земля", "Воздух", "Вода")[ZODIAC.index(zodiac) % 4],
-        "path": digit(birth),
     }
 
 

@@ -62,7 +62,7 @@ export interface Account {
     focus?: string;
   };
   onboarding: Interview | null;
-  portrait: { age: number; sign: string; element: string; path: number } | null;
+  portrait: { age: number; sign: string; element: string } | null;
   focuses: Record<string, string>;
   profile_options: {
     gender: string[];
@@ -104,7 +104,6 @@ export interface Account {
   daily: Record<string, Reading>;
   favorites: number[];
   spreads: Record<string, string[]>;
-  basic_spreads: string[];
   questions: Record<string, string[]>;
   book_questions: string[];
   question_aliases: Record<string, string>;

@@ -439,7 +439,7 @@ async def test_profile_bonus_and_access(client):
     assert (
         await c.post("/api/read", json=draw("Три карты", [1, 2, 3], "Свой вопрос"))
     ).status_code == 403
-    assert (await c.post("/api/read", json=draw("Нумерология", []))).status_code == 403
+    assert (await c.post("/api/read", json=draw("Нумерология", []))).status_code == 422
     assert (
         await c.post("/api/read", json=draw("Карта дня", [True]))
     ).status_code == 422
@@ -522,7 +522,6 @@ def test_portrait_recalculates_on_birthday():
         "age": 25,
         "sign": "Овен",
         "element": "Огонь",
-        "path": 8,
     }
     assert portrait(p, date(2026, 3, 21))["age"] == 26
 
@@ -677,7 +676,8 @@ async def test_interview_via_real_dispatcher_and_mini_app(client, monkeypatch):
         notifications=True,
         reminder_hour=20,
     )
-    assert "Число пути 8" in (await dispatch("/start")).text
+    greeting = (await dispatch("/start")).text
+    assert "Овен · Огонь" in greeting and "Число пути" not in greeting
     await dispatch(button="reminders:off")
     assert not (await c.get("/api/me")).json()["profile"]["notifications"]
     await dispatch("/profile")

@@ -49,7 +49,7 @@ def home_message(user):
     lines = [f"✦ {settings.brand}", f"Здравствуйте{', ' + name if name else ''}!"]
     info = portrait(user.profile, today_for(user))
     if info:
-        lines.append(f"{info['sign']} · {info['element']} · Число пути {info['path']}")
+        lines.append(f"{info['sign']} · {info['element']}")
     if user.profile.get("focus") in FOCUS:
         lines.append("Ваша тема: " + FOCUS[user.profile["focus"]])
     lines.extend(["", f"Ваш тариф: {user.plan}. Карта дня и гороскоп — бесплатно."])
@@ -297,9 +297,7 @@ async def show_plans(m):
 def plan_terms(code, plan):
     if code == "UNLIMITED":
         return f"Расклады без ограничений. Свои вопросы Медиуму: до {plan['gpt_limit']} ответов в день."
-    return f"Запросов в день: {plan['limit']}." + (
-        " Включая нумерологию." if code != "BASIC" else ""
-    )
+    return f"Запросов в день: {plan['limit']}."
 
 
 async def current_offer(db, user, plan):

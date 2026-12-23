@@ -21,13 +21,12 @@ from access import cache, identity, remember_username, role_for
 from admin import router as admin_router
 from billing import account, balances, offers, period, today_for, unlimited_readings
 from catalog import (
-    BASE_PLANS,
-    BASIC,
     CARD_IDS,
     DAILY,
     PLAN_DAYS,
     QUESTION_ALIASES,
     ROOT,
+    catalog,
 )
 from models import Event, Item, Session, User, insert, local, settings
 from personal import (
@@ -206,13 +205,8 @@ async def me(request: Request, uid: TelegramID, x_timezone: str = Header("")):
             ),
             book_questions=list(QUESTIONS),
             question_aliases=QUESTION_ALIASES,
-            basic_spreads=sorted(BASIC),
-            **{
-                i.name: i.data
-                for i in await db.scalars(
-                    select(Item).where(Item.name.in_(("spreads", "questions")))
-                )
-            },
+            spreads=catalog["spreads"],
+            questions=(await db.get(Item, "questions")).data,
         )
 
 
@@ -320,7 +314,7 @@ async def draw(d: Draw, uid: TelegramID):
         cat = {
             i.name: i.data
             for i in await db.scalars(
-                select(Item).where(Item.name.in_(("deck", "questions", "spreads")))
+                select(Item).where(Item.name.in_(("deck", "questions")))
             )
         }
         daily = d.spread in DAILY
@@ -337,16 +331,18 @@ async def draw(d: Draw, uid: TelegramID):
                 )
             old.key, old.kind = None, "expired"
             await db.flush()
-        positions = cat["spreads"].get(d.spread)
+        # A stale catalog in an older installation must not reopen retired spreads.
+        positions = catalog["spreads"].get(d.spread)
+        if positions is None:
+            raise HTTPException(
+                422, "Этот раздел больше недоступен. Откройте приложение заново."
+            )
         if (
-            positions is None
-            or len(positions) != len(d.picks)
+            len(positions) != len(d.picks)
             or len(set(d.picks)) != len(d.picks)
             or any(i not in range(78) for i in d.picks)
         ):
             raise HTTPException(422, "Выберите карты")
-        if u.plan in BASE_PLANS and d.spread not in BASIC:
-            raise HTTPException(403, "Нужен Premium")
         question = d.question.strip() if positions and not daily else ""
         question = QUESTION_ALIASES.get(question, question)
         custom = bool(question) and not any(
@@ -358,8 +354,6 @@ async def draw(d: Draw, uid: TelegramID):
             )
         if positions and not daily and not question and settings.mode != "test":
             raise HTTPException(422, "Выберите вопрос для расклада.")
-        if d.spread == "Нумерология" and not u.profile.get("birth"):
-            raise HTTPException(422, "Укажите дату рождения в профиле")
         billing_period = period(u, today)
         fund = "unlimited" if unlimited_readings(u.plan) else "daily"
         with_gpt = bool(
@@ -516,14 +510,6 @@ async def saved(uid: TelegramID):
                 .order_by(Event.id.desc())
             )
         ]
-
-
-@app.get("/api/example/{spread}")
-async def example(spread: Literal["Нумерология"], uid: TelegramID):
-    facts = {"Знак": "Близнецы", "Жизненный путь": 2, "Число дня": 7, "Число имени": 3}
-    result = {"facts": facts, "spread": spread}
-    offline(result)
-    return result
 
 
 class SupportRequest(BaseModel):
