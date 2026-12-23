@@ -33,11 +33,9 @@ function status(m: Account) {
     return "Свои вопросы Медиуму доступны только на тарифе Unlimited.";
   if (!m.gpt.ready)
     return "Медиум сейчас недоступен. Обычные расклады работают.";
-  if (!m.gpt.paid)
-    return "Платёж не подтверждён. Не платите повторно, напишите боту /paysupport.";
+  if (!m.gpt.paid) return "Платёж не подтверждён. Не платите повторно.";
   if (m.gpt.busy) return "Предыдущий ответ ещё готовится.";
-  if (m.gpt.blocked)
-    return "Лимит попыток исчерпан. Помощь в боте: /paysupport.";
+  if (m.gpt.blocked) return "Лимит попыток исчерпан.";
   if (!m.gpt.limit) return "Ответы Медиума временно отключены.";
   if (!m.gpt.left)
     return "Лимит обновится в полночь по вашему часовому поясу, если тариф ещё действует.";
@@ -87,10 +85,23 @@ export function GptConsent({
   );
 }
 
-function Access({ m, plans }: { m: Account; plans: () => void }) {
+function Access({
+  m,
+  plans,
+  support,
+}: {
+  m: Account;
+  plans: () => void;
+  support: () => void;
+}) {
   return (
     <>
       <small>{status(m)}</small>
+      {m.unlimited && (!m.gpt.paid || m.gpt.blocked || !m.gpt.ready) && (
+        <button className="secondary full" onClick={support}>
+          Написать в поддержку
+        </button>
+      )}
       {!m.unlimited && (
         <button className="secondary full" onClick={plans}>
           <LockKeyhole /> Посмотреть Unlimited
@@ -106,6 +117,7 @@ export function GptStart({
   write,
   choose,
   plans,
+  support,
   history,
 }: {
   m: Account;
@@ -113,6 +125,7 @@ export function GptStart({
   write: (v: string) => void;
   choose: (q: string) => void;
   plans: () => void;
+  support: () => void;
   history: () => void;
 }) {
   const question = value.trim();
@@ -184,7 +197,7 @@ export function GptStart({
               Выделите сегодня 15 минут на любимое занятие. Что захочется
               продолжить завтра?
             </p>
-            <Access m={m} plans={plans} />
+            <Access m={m} plans={plans} support={support} />
           </>
         )}
       </div>
@@ -225,6 +238,7 @@ export function Insights({
   run,
   notify,
   plans,
+  support,
 }: {
   m: Account;
   reading: Reading;
@@ -232,6 +246,7 @@ export function Insights({
   run: Run;
   notify: (v: string) => void;
   plans: () => void;
+  support: () => void;
 }) {
   const [mode, select] = useState<InsightMode>();
   const [question, write] = useState("");
@@ -427,7 +442,7 @@ export function Insights({
                 </small>
               </details>
             )}
-            <Access m={m} plans={plans} />
+            <Access m={m} plans={plans} support={support} />
           </>
         ))}
     </div>

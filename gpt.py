@@ -148,7 +148,8 @@ async def reserve(
         )
     if quota["blocked"]:
         raise HTTPException(
-            429, "Лимит попыток за период исчерпан. Обратитесь в /paysupport."
+            429,
+            "Лимит попыток исчерпан. Помощь доступна в профиле в разделе «Поддержка».",
         )
     try:
         content = gateway.prepare(user.profile, reading, mode, followup)

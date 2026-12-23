@@ -99,7 +99,13 @@ async def deliver(bot, client, *, only_uid=None):
                                         + "/?page=today"
                                     ),
                                 )
-                            ]
+                            ],
+                            [
+                                InlineKeyboardButton(
+                                    text="Выключить напоминания",
+                                    callback_data="reminders:off",
+                                )
+                            ],
                         ]
                     )
                 await bot.send_message(
@@ -108,8 +114,7 @@ async def deliver(bot, client, *, only_uid=None):
                         "✧ Как прошёл день? Перечитайте свою карту дня."
                         if opened
                         else "✧ Ваша карта дня уже ждёт. Выберите её и найдите одну идею на сегодня."
-                    )
-                    + "\n\nОтключить напоминания — /stop.",
+                    ),
                     reply_markup=markup,
                 )
                 status = "sent"

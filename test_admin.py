@@ -170,6 +170,29 @@ async def test_role_sections_and_profile_privacy(staff, role, permitted):
     assert (await c.put("/api/admin/gpt", json={"paused": True})).status_code == 403
 
 
+async def test_support_form_is_private_and_retry_safe(staff):
+    c, login, owner, member, customer = staff
+    login(customer)
+    form = {"key": str(uuid4()), "text": "  Stars списались дважды  "}
+    for text in ("  ", "x" * 2001):
+        assert (
+            await c.post("/api/support", json={**form, "text": text})
+        ).status_code == 422
+    sent, retry = await asyncio.gather(
+        *(c.post("/api/support", json=form) for _ in range(2))
+    )
+    assert sent.is_success and sent.json() == retry.json()
+    assert (
+        await c.post("/api/support", json={**form, "text": "Другая проблема"})
+    ).status_code == 409
+    login(member)
+    assert (await c.get("/api/support")).json() == []
+    login(owner)
+    tickets = (await c.get(f"/api/admin/support?uid={customer}")).json()["items"]
+    matches = [t for t in tickets if t["text"] == form["text"].strip()]
+    assert len(matches) == 1 and matches[0]["id"] == sent.json()["id"]
+
+
 async def test_support_assignment_bonus_and_concurrent_edits(staff):
     c, login, owner, member, customer = staff
     await c.put(f"/api/admin/team/{member}", json={"role": "support", "version": 0})

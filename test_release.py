@@ -477,6 +477,12 @@ async def test_first_start_and_admin_support(client, monkeypatch):
     async with Session() as db:
         u = await db.get(User, uid)
         assert u.source == "first" and u.profile["name"] == "Аня"
+    m.text = "/paysupport"
+    await bot.support(m)
+    help_message = m.answer.await_args
+    assert "/" not in help_message.args[0]
+    button = help_message.kwargs["reply_markup"].inline_keyboard[0][0]
+    assert button.web_app.url == "https://example.invalid/?page=support"
     m.text = "/paysupport Нужна проверка"
     await bot.support(m)
     assert (await c.get("/api/admin")).status_code == 403
@@ -494,6 +500,7 @@ async def test_first_start_and_admin_support(client, monkeypatch):
 async def test_reminder_once_in_local_time(client, monkeypatch):
     c, uid = client
     monkeypatch.setattr(worker, "local", True)
+    monkeypatch.setattr(worker.settings, "app_url", "https://example.invalid")
     profile = {"zone": "Asia/Tbilisi", "notifications": True}
     assert (await c.put("/api/me", json=profile)).is_success
     morning = (datetime.now(timezone.utc) + timedelta(days=1)).replace(hour=5, minute=0)
@@ -503,7 +510,10 @@ async def test_reminder_once_in_local_time(client, monkeypatch):
     assert await worker.deliver(bot_mock, AsyncMock(), only_uid=uid)
     assert not await worker.deliver(bot_mock, AsyncMock(), only_uid=uid)
     bot_mock.send_message.assert_awaited_once()
-    assert (await c.put("/api/me", json={**profile, "notifications": False})).is_success
+    reminder = bot_mock.send_message.await_args
+    assert "/" not in reminder.args[1]
+    off = reminder.kwargs["reply_markup"].inline_keyboard[1][0]
+    assert off.text == "Выключить напоминания" and off.callback_data == "reminders:off"
 
 
 def test_portrait_recalculates_on_birthday():
@@ -668,7 +678,7 @@ async def test_interview_via_real_dispatcher_and_mini_app(client, monkeypatch):
         reminder_hour=20,
     )
     assert "Число пути 8" in (await dispatch("/start")).text
-    await dispatch("/stop")
+    await dispatch(button="reminders:off")
     assert not (await c.get("/api/me")).json()["profile"]["notifications"]
     await dispatch("/profile")
     await dispatch("/cancel")

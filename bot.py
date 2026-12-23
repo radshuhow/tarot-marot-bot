@@ -8,7 +8,6 @@ from aiogram.enums import ChatType
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
-    BotCommand,
     FSInputFile,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
@@ -39,6 +38,10 @@ welcome_file_id = None
 def web_button(text, page=""):
     url = settings.app_url.rstrip("/") + "/" + (f"?page={page}" if page else "")
     return InlineKeyboardButton(text=text, web_app=WebAppInfo(url=url))
+
+
+def web_markup(text, page=""):
+    return InlineKeyboardMarkup(inline_keyboard=[[web_button(text, page)]])
 
 
 def home_message(user):
@@ -146,16 +149,39 @@ async def setup_profile(m):
     await m.answer(text, reply_markup=keyboard)
 
 
-@dp.message(Command("stop"), F.chat.type == ChatType.PRIVATE)
-async def stop_reminders(m):
+async def disable_reminders(uid):
     async with Session.begin() as db:
-        u = await account(db, m.from_user.id)
+        u = await account(db, uid)
         state = dict(u.profile.get("_setup", {}))
         if state.get("token"):
             state["draft"] = {**state["draft"], "notifications": False}
             state["token"] = uuid4().hex[:12]
         u.profile = {**u.profile, "notifications": False, "_setup": state}
-    await m.answer("Напоминания выключены. Настройки и анкета — /profile.")
+
+
+@dp.message(Command("stop"), F.chat.type == ChatType.PRIVATE)
+async def stop_reminders(m):
+    await disable_reminders(m.from_user.id)
+    await m.answer(
+        "Напоминания выключены.", reply_markup=web_markup("Открыть профиль", "profile")
+    )
+
+
+@dp.callback_query(F.data == "reminders:off", F.message.chat.type == ChatType.PRIVATE)
+async def unsubscribe(q):
+    await disable_reminders(q.from_user.id)
+    await q.answer("Напоминания выключены")
+    try:
+        await q.message.edit_reply_markup(
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [web_button("Открыть карту", "today")],
+                    [web_button("Настроить напоминания", "profile")],
+                ]
+            )
+        )
+    except TelegramBadRequest:
+        pass  # Telegram may no longer allow edits to an old reminder.
 
 
 @dp.callback_query(F.data.startswith("ob:"), F.message.chat.type == ChatType.PRIVATE)
@@ -167,7 +193,9 @@ async def answer_button(q):
         error = None
         try:
             if not step or token != step["token"]:
-                raise StaleStep("Это старый вопрос. Откройте /start для продолжения.")
+                raise StaleStep(
+                    "Это старый вопрос. Нажмите «Открыть» и продолжите анкету в приложении."
+                )
             value = ""
             if action.startswith("c") and action[1:].isdigit():
                 value = step["options"][int(action[1:])]["value"]
@@ -210,12 +238,10 @@ async def workspace(m):
 @dp.message(Command("paysupport"), F.chat.type == ChatType.PRIVATE)
 async def support(m):
     text = m.text.partition(" ")[2].strip()
-    markup = InlineKeyboardMarkup(
-        inline_keyboard=[[web_button("Мои обращения", "profile")]]
-    )
+    markup = web_markup("Открыть поддержку", "support")
     if not text:
         await m.answer(
-            "Пришлите /paysupport и описание проблемы одним сообщением. Не отправляйте пароли или банковские данные. Ответы появятся в профиле в разделе «Мои обращения».",
+            "Опишите проблему в приложении. Ответ появится в разделе «Поддержка».",
             reply_markup=markup,
         )
         return
@@ -225,7 +251,7 @@ async def support(m):
         db.add(event)
         await db.flush()
     await m.answer(
-        f"Обращение №{event.id} принято. Сохраните квитанцию Telegram. Ответ появится в профиле в разделе «Мои обращения».",
+        f"Обращение №{event.id} принято. Сохраните квитанцию Telegram. Ответ появится в разделе «Поддержка».",
         reply_markup=markup,
     )
 
@@ -254,13 +280,16 @@ async def show_plans(m):
             "",
             "30 дней без автопродления. Оплата только в Telegram Stars. При смене тарифа остаток срока не переносится. Продление не обновляет дневной лимит."
             if choices
-            else "Новые покупки сейчас недоступны. Помощь — /paysupport.",
+            else "Новые покупки сейчас недоступны.",
         ]
     )
     await m.answer(
         "\n".join(lines),
         reply_markup=InlineKeyboardMarkup(
-            inline_keyboard=[[web_button("Сравнить тарифы", "plans")]]
+            inline_keyboard=[
+                [web_button("Сравнить тарифы", "plans")],
+                [web_button("Помощь с оплатой", "support")],
+            ]
         ),
     )
 
@@ -437,7 +466,8 @@ async def paid(m):
         await m.answer("Активирован " + plan)
     else:
         await m.answer(
-            "Платёж требует сверки. Не оплачивайте повторно. Напишите /paysupport и описание проблемы."
+            "Платёж требует сверки. Не оплачивайте повторно.",
+            reply_markup=web_markup("Помощь с оплатой", "support"),
         )
 
 
@@ -535,19 +565,24 @@ async def ask_gpt(m):
     elif not access["ready"]:
         text = "Медиум сейчас недоступен. Обычные расклады работают."
     elif not access["paid"]:
-        text = "Платёж не подтверждён. Не платите повторно, напишите /paysupport."
+        text = "Платёж не подтверждён. Не платите повторно."
+        rows = [[web_button("Помощь с оплатой", "support")]]
     elif access["busy"]:
         text = "Медиум уже готовит ответ."
     elif not access["limit"]:
         text = "Ответы Медиума временно отключены."
-    elif access["blocked"] or not access["left"]:
+    elif access["blocked"]:
+        text = "Лимит попыток исчерпан."
+        rows = [[web_button("Открыть поддержку", "support")]]
+    elif not access["left"]:
         text = "Лимит ответов Медиума исчерпан. Сохранённые ответы доступны в истории."
+        rows = [[web_button("Открыть историю", "journal")]]
     elif not question or len(question) > 500:
         text = (
-            f"Осталось ответов Медиума: {access['left']}. Пришлите вопрос до 500 знаков, например:\n\n"
-            "/medium Что поможет мне решиться на перемены?\n\n"
-            "Не указывайте имена, даты рождения и контакты. Я попрошу подтвердить отправку."
+            f"Осталось ответов Медиума: {access['left']}. Задайте вопрос в приложении, например: "
+            "«Что поможет мне решиться на перемены?»"
         )
+        rows = [[web_button("Задать вопрос Медиуму", "gpt")]]
     elif QUESTION_ALIASES.get(question, question) in QUESTIONS:
         text = (
             "Этот вопрос уже есть в авторской колоде. Откройте его в приложении "
@@ -596,7 +631,12 @@ async def confirm_gpt(q):
         ):
             raise ValueError
     except ValueError:
-        await q.answer("Откройте новый вопрос командой /medium", show_alert=True)
+        await q.answer(
+            "Этот вопрос устарел. Задайте новый в приложении.", show_alert=True
+        )
+        await q.message.answer(
+            "Медиум", reply_markup=web_markup("Задать вопрос", "gpt")
+        )
         return
     await q.answer()
     try:
@@ -634,7 +674,15 @@ async def confirm_gpt(q):
 async def answer_text(m):
     command = m.text.split("@", 1)[0].lower()
     if command.startswith("/") and command not in ("/skip", "/cancel"):
-        await m.answer("Меню — /start. Поддержка — /paysupport.")
+        await m.answer(
+            "Выберите действие",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [web_button("Открыть " + settings.brand)],
+                    [web_button("Поддержка", "support")],
+                ]
+            ),
+        )
         return
     async with Session.begin() as db:
         user = await account(db, m.from_user.id)
@@ -663,22 +711,8 @@ async def main(*, handle_signals=True):
     if settings.mode == "test" or not settings.app_url.startswith("https://"):
         raise ValueError("Configure production HTTPS")
     async with Bot(settings.bot_token) as bot:
-        await bot.set_my_commands(
-            commands=[
-                BotCommand(
-                    command="start", description="Открыть меню и продолжить анкету"
-                ),
-                BotCommand(
-                    command="medium", description="Личный вопрос Медиуму · Unlimited"
-                ),
-                BotCommand(
-                    command="plans", description="За что платить и как выбрать тариф"
-                ),
-                BotCommand(command="profile", description="Настроить профиль"),
-                BotCommand(command="stop", description="Выключить напоминания"),
-                BotCommand(command="paysupport", description="Помощь с оплатой"),
-            ]
-        )
+        # Keep legacy handlers for old messages, but expose only the Mini App.
+        await bot.delete_my_commands()
         await bot.set_chat_menu_button(
             menu_button=MenuButtonWebApp(
                 text="Открыть", web_app=WebAppInfo(url=settings.app_url)

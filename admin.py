@@ -161,7 +161,8 @@ async def existing_user(db, uid, lock=False):
     user = await db.get(User, uid, with_for_update=lock)
     if not user:
         raise HTTPException(
-            404, "Пользователь ещё не открывал бота. Попросите его нажать /start."
+            404,
+            "Пользователь ещё не открывал бота. Попросите его открыть приложение в Telegram.",
         )
     return user
 

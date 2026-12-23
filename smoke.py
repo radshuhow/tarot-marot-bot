@@ -105,6 +105,10 @@ def exercise(browser, url):
         )
         page.wait_for_timeout(550)
         assert page.evaluate("document.body.scrollWidth<=innerWidth"), name
+        assert not re.search(
+            r"/(paysupport|start|profile|admin|stop|medium|plans|gpt|skip|cancel)\b",
+            page.locator("body").inner_text(),
+        ), name
         assert not errors, errors
         page.screenshot(path=OUT / f"{name}.png", animations="disabled")
 
@@ -146,6 +150,12 @@ def exercise(browser, url):
         re.compile("Бонус|Библиотека|Совместимость|GPT|Медиум")
     )
     click("Тарифы")
+    click("Помощь с оплатой")
+    page.get_by_label("Чем вам помочь?").fill("Проверьте оплату тарифа")
+    click("Отправить обращение")
+    expect(page.locator(".oracle-answer")).to_contain_text("Проверьте оплату тарифа")
+    expect(page.get_by_role("button", name="Отправить обращение")).to_be_disabled()
+    page.get_by_role("button", name="Назад", exact=True).click()
     expect(page.locator(".offer-name b")).to_have_text(
         ["FREE", "BASIC", "PREMIUM", "VIP", "UNLIMITED"]
     )
@@ -215,12 +225,20 @@ def exercise(browser, url):
     click("Профиль")
     page.get_by_text("Водолей", exact=True).wait_for()
     shot("profile")
+    click("Поддержка")
+    expect(page.locator(".oracle-answer")).to_have_count(1)
+    page.set_viewport_size({"width": 320, "height": 740})
+    shot("support-320")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.get_by_role("button", name="Назад", exact=True).click()
     page.locator("[name=birth]").fill("")
     click("Сохранить профиль")
     page.get_by_text("Профиль сохранён", exact=True).wait_for()
     click("Управление")
     page.locator(".desk-population").wait_for()
     click("В профиль")
+    page.goto(url + "/?page=support")
+    expect(page.locator(".oracle-answer")).to_contain_text("Проверьте оплату тарифа")
 
     click("Сегодня")
     click("Нумерология")

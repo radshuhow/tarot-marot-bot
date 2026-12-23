@@ -28,7 +28,7 @@ import {
   inTelegram,
   requestKey,
 } from "./client";
-import { Journal, Profile } from "./account";
+import { Journal, Profile, Support } from "./account";
 import { PlanGoal, Plans } from "./plans";
 import { InterviewScreen } from "./setup";
 import { Reflection } from "./diary";
@@ -153,6 +153,7 @@ function Shell({
     const page = new URLSearchParams(location.search).get("page");
     if (page === "questions") return [home, questions];
     if (page === "profile") return [home, "Профиль"];
+    if (page === "support") return [home, "Профиль", "Поддержка"];
     if (page === "journal") return [home, journal];
     if (page === "plans") return [home, "Тарифы"];
     if (page === "gpt") return [home, gptTitle];
@@ -250,6 +251,9 @@ function Shell({
     explain(intent);
     if (page !== "Тарифы") nav("Тарифы");
     else window.scrollTo(0, 0);
+  }
+  function support() {
+    nav("Поддержка");
   }
   function open(r: Reading) {
     show(r);
@@ -365,7 +369,7 @@ function Shell({
             }
           }
           notify(
-            "Платёж обрабатывается. Не платите повторно. Помощь: /paysupport",
+            "Платёж обрабатывается. Не платите повторно. Если тариф не изменится, нажмите «Помощь с оплатой» в тарифах.",
           );
         } else
           notify(
@@ -445,6 +449,7 @@ function Shell({
               write={write}
               choose={(q) => choose(q, true)}
               plans={() => plans({ gpt: true })}
+              support={support}
               history={() => {
                 toggle("Медиум");
                 nav(journal);
@@ -539,6 +544,7 @@ function Shell({
                 run={run}
                 notify={notify}
                 plans={() => plans({ gpt: true })}
+                support={support}
               />
               {showNote && (
                 <Reflection m={m} r={result} run={run} notify={notify} />
@@ -568,6 +574,7 @@ function Shell({
                 notify={notify}
                 plans={() => plans()}
                 admin={() => nav("Управление")}
+                support={support}
                 onSave={() => {
                   if (needBirth) {
                     birthPrompt(false);
@@ -578,8 +585,15 @@ function Shell({
               />
             </>
           )}
+          {page === "Поддержка" && <Support run={run} notify={notify} />}
           {page === "Тарифы" && (
-            <Plans m={m} invoice={invoice} goal={goal} resume={resume} />
+            <Plans
+              m={m}
+              invoice={invoice}
+              goal={goal}
+              resume={resume}
+              support={support}
+            />
           )}
           {office && (
             <React.Suspense

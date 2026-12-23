@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, ChevronDown, Layers3 } from "lucide-react";
+import { ArrowRight, ChevronDown, Layers3, MessageCircle } from "lucide-react";
 import { Account, GuideExample, api } from "./client";
 import { GuidedReading } from "./guide";
 
@@ -64,11 +64,13 @@ export function Plans({
   invoice,
   goal,
   resume,
+  support,
 }: {
   m: Account;
   invoice: (code: string) => void;
   goal: PlanGoal;
   resume: () => void;
+  support: () => void;
 }) {
   const numbers = goal.spread === "Нумерология";
   const freeTest = m.plan === "FREE" && m.plans.FREE.unlimited_readings;
@@ -248,9 +250,11 @@ export function Plans({
         );
       })}
       <p className="plan-footer">
-        Карта дня и гороскоп бесплатны на любом тарифе. Помощь с оплатой —
-        /paysupport в чате бота.
+        Карта дня и гороскоп бесплатны на любом тарифе.
       </p>
+      <button className="secondary full" onClick={support}>
+        <MessageCircle /> Помощь с оплатой
+      </button>
     </div>
   );
 }

@@ -526,6 +526,30 @@ async def example(spread: Literal["Нумерология"], uid: TelegramID):
     return result
 
 
+class SupportRequest(BaseModel):
+    key: UUID
+    text: str = Field(min_length=1, max_length=2000)
+
+
+@app.post("/api/support")
+async def submit_support(request: SupportRequest, uid: TelegramID):
+    text = request.text.strip()
+    if not text or "\x00" in text:
+        raise HTTPException(422, "Опишите, с чем нужна помощь.")
+    key = f"support:{uid}:{request.key}"
+    async with Session.begin() as db:
+        await account(db, uid)
+        ticket = await db.scalar(select(Event).filter_by(key=key))
+        if ticket:
+            if ticket.data["text"] != text:
+                raise HTTPException(409, "Предыдущее обращение уже отправлено.")
+            return {"id": ticket.id}
+        ticket = Event(uid=uid, key=key, kind="support", data={"text": text})
+        db.add(ticket)
+        await db.flush()
+        return {"id": ticket.id}
+
+
 @app.get("/api/support")
 async def my_support(uid: TelegramID):
     async with Session() as db:

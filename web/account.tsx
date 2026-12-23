@@ -5,12 +5,22 @@ import {
   ChevronRight,
   Copy,
   History,
+  MessageCircle,
   Moon,
+  RefreshCw,
   Search,
   Settings,
   Star,
 } from "lucide-react";
-import { Account, Reading, api, copy, dayLabel, timeZone } from "./client";
+import {
+  Account,
+  Reading,
+  api,
+  copy,
+  dayLabel,
+  requestKey,
+  timeZone,
+} from "./client";
 import { Portrait } from "./setup";
 import { WeekView, normalize } from "./diary";
 
@@ -204,8 +214,15 @@ export function Journal({
   );
 }
 
-function SupportHistory() {
-  const [open, toggle] = useState(false);
+export function Support({
+  run,
+  notify,
+}: {
+  run: Run;
+  notify: (s: string) => void;
+}) {
+  const [text, write] = useState("");
+  const [key, renew] = useState(requestKey);
   const statuses = { open: "Принято", working: "В работе", closed: "Закрыто" };
   const query = useQuery({
     queryKey: ["my-support"],
@@ -220,39 +237,81 @@ function SupportHistory() {
         }[]
       >("support"),
     retry: false,
-    enabled: open,
   });
   return (
-    <details className="panel" onToggle={(e) => toggle(e.currentTarget.open)}>
-      <summary>Мои обращения</summary>
-      <p>
-        Для помощи с оплатой напишите боту <b>/paysupport</b> и опишите проблему
-        в том же сообщении. Ответ появится здесь. Не отправляйте коды и данные
-        карты.
-      </p>
-      {query.error ? (
-        <button className="secondary" onClick={() => query.refetch()}>
-          Загрузить ещё раз
+    <>
+      <form
+        className="panel fields"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!text.trim()) return;
+          run(async () => {
+            const ticket = await api<{ id: number }>("support", "POST", {
+              key,
+              text: text.trim(),
+            });
+            write("");
+            renew(requestKey());
+            notify(`Обращение №${ticket.id} принято`);
+            await query.refetch();
+          }, false);
+        }}
+      >
+        <label>
+          Чем вам помочь?
+          <textarea
+            placeholder="Например, Stars списались, а тариф не изменился"
+            rows={4}
+            maxLength={2000}
+            required
+            value={text}
+            onChange={(e) => {
+              write(e.target.value);
+              renew(requestKey());
+            }}
+          />
+        </label>
+        <small>
+          Не указывайте пароли, коды из сообщений и данные карты. Ответ появится
+          в разделе «Мои обращения» ниже.
+        </small>
+        <button className="primary full" disabled={!text.trim()}>
+          Отправить обращение
         </button>
-      ) : !query.data ? (
-        <div className="skeleton" />
-      ) : (
-        query.data.map((item) => (
-          <div key={item.id} className="oracle-answer">
-            <small>
-              №{item.id} · {dayLabel(item.date)} · {statuses[item.state]}
-            </small>
-            <p>{item.text}</p>
-            {item.reply && (
-              <>
-                <strong>Ответ поддержки</strong>
-                <p>{item.reply}</p>
-              </>
-            )}
-          </div>
-        ))
-      )}
-    </details>
+      </form>
+      <div className="panel">
+        <h2>Мои обращения</h2>
+        {query.error ? (
+          <p>Не удалось загрузить обращения.</p>
+        ) : !query.data ? (
+          <div className="skeleton" />
+        ) : !query.data.length ? (
+          <p>У вас пока нет обращений.</p>
+        ) : (
+          query.data.map((item) => (
+            <div key={item.id} className="oracle-answer">
+              <small>
+                №{item.id} · {dayLabel(item.date)} · {statuses[item.state]}
+              </small>
+              <p>{item.text}</p>
+              {item.reply && (
+                <>
+                  <strong>Ответ поддержки</strong>
+                  <p>{item.reply}</p>
+                </>
+              )}
+            </div>
+          ))
+        )}
+        <button
+          className="secondary full"
+          disabled={query.isFetching}
+          onClick={() => query.refetch()}
+        >
+          <RefreshCw /> Обновить ответы
+        </button>
+      </div>
+    </>
   );
 }
 
@@ -261,6 +320,7 @@ export function Profile({
   run,
   notify,
   admin,
+  support,
   plans,
   onSave,
   needBirth,
@@ -269,6 +329,7 @@ export function Profile({
   run: Run;
   notify: (s: string) => void;
   admin: () => void;
+  support: () => void;
   plans: () => void;
   onSave: () => void;
   needBirth: boolean;
@@ -310,7 +371,14 @@ export function Profile({
           <ChevronRight />
         </button>
       )}
-      <SupportHistory />
+      <button className="row" onClick={support}>
+        <MessageCircle />
+        <span>
+          <strong>Поддержка</strong>
+          <small>Помощь с оплатой и мои обращения</small>
+        </span>
+        <ChevronRight />
+      </button>
       <form
         className="panel fields"
         onSubmit={(e) => {

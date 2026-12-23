@@ -104,8 +104,8 @@ function Inbox({ desk, uid }: { desk: Desk; uid?: number }) {
         <>
           {!query.data.total && (
             <div className="desk-card">
-              Нет обращений с этим статусом. Здесь появятся сообщения из
-              /paysupport.
+              Нет обращений с этим статусом. Здесь появятся сообщения из раздела
+              «Поддержка».
             </div>
           )}
           {query.data.items.map((t) => (
