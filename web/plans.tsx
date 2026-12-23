@@ -170,10 +170,8 @@ export function Plans({
                 {current && <span className="tag">Ваш</span>}
               </span>
               <span className="offer-price">
-                {free ? "Бесплатно" : price ? `${price} ★` : `${plan.rub} ₽`}
-                {!free && (
-                  <small>{price ? `≈ ${plan.rub} ₽ · ` : ""}30&nbsp;дней</small>
-                )}
+                {free ? "Бесплатно" : `${price ?? "—"} ★`}
+                {!free && <small>≈ {plan.rub} ₽ · 30&nbsp;дней</small>}
               </span>
               <ChevronDown />
               <span className="offer-benefit">{benefits[code]}</span>
